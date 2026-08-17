@@ -9,7 +9,7 @@ from enum import IntFlag
 
 class TeslaFlagsSP(IntFlag):
   HAS_VEHICLE_BUS = 1  # Multi-finger infotainment press signal is present on the VEHICLE bus with the deprecated Tesla harness installed
-  COOP_STEERING = 2  # Coop steering
+  COOP_STEERING = 2  # virtual torque blending
   MADS_SCREEN_BUTTON_3_FINGER = 4
   MADS_SCREEN_BUTTON_4_FINGER = 8
   MADS_SCREEN_BUTTON_5_FINGER = 16
