@@ -114,6 +114,23 @@ def _initialize_coop_steering(CP: structs.CarParams, CP_SP: structs.CarParamsSP,
       CP_SP.flags |= TeslaFlagsSP.COOP_STEERING.value
     if int(params_dict.get("TeslaFsdBridgeLat", 0)) == 1:
       CP_SP.flags |= TeslaFlagsSP.FSD_BRIDGE_LAT.value
+    if int(params_dict.get("TeslaFsdLongChill", 0)) == 1:
+      from opendbc.car.tesla.values import TeslaSafetyFlags
+      # FSD_LONG_CHILL only. LONG_CONTROL is Alpha Longitudinal.
+      CP.safetyConfigs[0].safetyParam |= TeslaSafetyFlags.FSD_LONG_CHILL.value
+      CP_SP.flags |= TeslaFlagsSP.FSD_LONG_CHILL.value
+    accel_start = max(0.4, min(float(params_dict.get("TeslaFsdLongChillAccelMaxStart", 1.68)), 3.0))
+    accel_end = max(0.4, min(float(params_dict.get("TeslaFsdLongChillAccelMaxEnd", 0.68)), 3.0))
+    accel_start_units = max(10, min(round(accel_start / 0.04), 75))
+    accel_end_units = max(10, min(round(accel_end / 0.04), 75))
+    speed_start_units = max(0, min(round(float(params_dict.get("TeslaFsdLongChillSpeedStart", 0)) / 5), 29))
+    speed_end_units = max(1, min(round(float(params_dict.get("TeslaFsdLongChillSpeedEnd", 45)) / 5), 30))
+    speed_end_units = max(speed_end_units, speed_start_units + 1)
+    CP_SP.flags |= TeslaFlagsSP.FSD_LONG_CHILL_DYNAMIC.value
+    CP_SP.flags |= accel_start_units << 8
+    CP_SP.flags |= accel_end_units << 15
+    CP_SP.flags |= speed_start_units << 22
+    CP_SP.flags |= speed_end_units << 27
 
 
 def _initialize_tesla_mads_screen_button(CP: structs.CarParams, CP_SP: structs.CarParamsSP,

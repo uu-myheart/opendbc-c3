@@ -85,6 +85,29 @@ BO_ 280 DI_systemStatus: 8 PARTY
  SG_ DI_systemStatusCounter : 8|4@1+ (1,0) [0|15] ""  X
  SG_ DI_systemStatusChecksum : 0|8@1+ (1,0) [0|255] ""  X
 
+BO_ 521 DAS_longControl: 8 PARTY
+ SG_ DAS_longControlChecksum : 0|8@1+ (1,0) [0|255] ""  aps
+ SG_ DAS_longControlCounter : 8|3@1+ (1,0) [0|7] ""  aps
+ SG_ DAS_gearRequest : 11|2@1+ (1,0) [0|3] ""  aps
+ SG_ DAS_torqueProfiler_accelMinPed m2 : 14|9@1+ (0.04,-15) [-15|5.44] "m/s^2"  aps
+ SG_ DAS_torqueProfiler_accelMaxPed m2 : 23|9@1+ (0.04,-15) [-15|5.44] "m/s^2"  aps
+ SG_ DAS_torqueProfiler_targetSpeedPed m2 : 32|12@1+ (0.1,0) [0|409.5] "kph"  aps
+ SG_ DAS_torqueProfiler_jerkMinPed m2 : 44|9@1+ (0.03,-15.232) [-15.232|0.098] "m/s^3"  aps
+ SG_ DAS_torqueProfiler_jerkMaxPed m2 : 53|8@1+ (0.059,0) [0|15.045] "m/s^3"  aps
+ SG_ DAS_velocityProfile_accelFwd_t0 m3 : 13|11@1- (0.012,-0.216) [-12.504|12.06] "m/s^2"  aps
+ SG_ DAS_velocityProfile_jerkFwd_t0t1 m3 : 24|8@1- (0.12,0) [-15.36|15.24] "m/s^3"  aps
+ SG_ DAS_velocityProfile_futureTargetSpeedFwd m3 : 32|12@1- (0.08,80.08) [-83.76|243.84] "kph"  aps
+ SG_ DAS_velocityProfile_jerkFwd_t1t2 m3 : 44|8@1- (0.12,0) [-15.36|15.24] "m/s^3"  aps
+ SG_ DAS_velocityProfile_maxAllowedTargetErrorReg m3 : 52|6@1- (0.1,1.1) [-2.1|4.2] ""  aps
+ SG_ DAS_velocityProfile_calcDelay m3 : 58|3@1+ (0.006666666666666667,0) [0|0.04666666666666667] "s"  aps
+ SG_ DAS_aebControl_active m4 : 16|2@1+ (1,0) [0|3] ""  aps
+ SG_ DAS_aebControl_targetAccelDis m4 : 18|11@1- (0.01,-7.5) [-17.74|2.73] "m/s^2"  aps
+ SG_ DAS_pedalControl_accelPedalPos m5 : 16|12@1+ (0.025,0) [0|102.375] "%"  aps
+ SG_ DAS_pedalControl_brakeTorqueCommand m5 : 32|13@1+ (3.5,0) [0|28668.5] "Nm"  aps
+ SG_ DAS_torqueControl_sysTorqueCommandFwd m6 : 16|15@1- (2,0) [-32768|32766] "Nm"  aps
+ SG_ DAS_torqueControl_standstillRequest m6 : 32|1@1+ (1,0) [0|1] ""  aps
+ SG_ DAS_longControlStack M : 61|3@1+ (1,0) [0|7] ""  aps
+
 BO_ 697 DAS_control: 8 PARTY
  SG_ DAS_controlChecksum : 56|8@1+ (1,0) [0|255] ""  aps
  SG_ DAS_controlCounter : 53|3@1+ (1,0) [0|7] ""  aps

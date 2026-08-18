@@ -24,6 +24,7 @@ class CarState(CarStateBase, CarStateExt):
 
     self.hands_on_level = 0
     self.das_control = None
+    self.das_long_control = None
     self.das_steering_control = None
     self.das_body_controls = None
     self.stock_ap_lateral_active = False
@@ -133,6 +134,7 @@ class CarState(CarStateBase, CarStateExt):
 
     # Messages needed by carcontroller
     self.das_control = copy.copy(cp_ap_party.vl["DAS_control"])
+    self.das_long_control = copy.copy(cp_ap_party.vl["DAS_longControl"])
     self.das_steering_control = copy.copy(das_steering_control)
     cp_body = can_parsers.get("das_body")
     if cp_body is not None and "DAS_bodyControls" in cp_body.vl:

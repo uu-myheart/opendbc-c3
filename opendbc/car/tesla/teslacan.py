@@ -1,3 +1,5 @@
+import math
+
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.tesla.values import CANBUS, CarControllerParams, TeslaFlags
 
@@ -49,6 +51,31 @@ class TeslaCAN:
       "DAS_controlCounter": counter,
     }
     return self.packer.make_can_msg("DAS_control", CANBUS.party, values)
+
+  def create_longitudinal_bridge(self, stock_control, accel_max_limit):
+    values = dict(stock_control)
+    values.pop("DAS_controlChecksum", None)
+    if accel_max_limit is not None:
+      accel_max = min(float(values["DAS_accelMax"]), accel_max_limit)
+      values["DAS_accelMax"] = accel_max
+      values["DAS_accelMin"] = min(float(values["DAS_accelMin"]), accel_max)
+    return self.packer.make_can_msg("DAS_control", CANBUS.party, values)
+
+  def create_longitudinal_209_bridge(self, stock_control, accel_max_limit):
+    accel_fwd_t0 = min(float(stock_control["DAS_velocityProfile_accelFwd_t0"]), accel_max_limit)
+    accel_fwd_t0 = math.floor(((accel_fwd_t0 + 0.216) / 0.012) + 1e-9) * 0.012 - 0.216
+    values = {
+      "DAS_longControlCounter": int(stock_control["DAS_longControlCounter"]),
+      "DAS_gearRequest": int(stock_control["DAS_gearRequest"]),
+      "DAS_velocityProfile_accelFwd_t0": accel_fwd_t0,
+      "DAS_velocityProfile_jerkFwd_t0t1": float(stock_control["DAS_velocityProfile_jerkFwd_t0t1"]),
+      "DAS_velocityProfile_futureTargetSpeedFwd": float(stock_control["DAS_velocityProfile_futureTargetSpeedFwd"]),
+      "DAS_velocityProfile_jerkFwd_t1t2": float(stock_control["DAS_velocityProfile_jerkFwd_t1t2"]),
+      "DAS_velocityProfile_maxAllowedTargetErrorReg": float(stock_control["DAS_velocityProfile_maxAllowedTargetErrorReg"]),
+      "DAS_velocityProfile_calcDelay": float(stock_control["DAS_velocityProfile_calcDelay"]),
+      "DAS_longControlStack": 3,
+    }
+    return self.packer.make_can_msg("DAS_longControl", CANBUS.party, values)
 
   def create_steering_allowed(self):
     values = {

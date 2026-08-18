@@ -136,6 +136,7 @@ class CarControllerParams:
 class TeslaSafetyFlags(IntFlag):
   LONG_CONTROL = 1
   FSD_14 = 2
+  FSD_LONG_CHILL = 4
 
 
 class TeslaFlags(IntFlag):

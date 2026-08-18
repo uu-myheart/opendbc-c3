@@ -3,6 +3,7 @@
 #include "opendbc/safety/declarations.h"
 
 #define TESLA_COMMON_RX_CHECKS \
+  {.msg = {{0x209, 2, 8, 25U, .max_counter = 7U, .ignore_quality_flag = true}, { 0 }, { 0 }}},    /* DAS_longControl */                              \
   {.msg = {{0x2b9, 2, 8, 25U, .max_counter = 7U, .ignore_quality_flag = true}, { 0 }, { 0 }}},    /* DAS_control */                                  \
   {.msg = {{0x488, 2, 4, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   /* DAS_steeringControl */                          \
   {.msg = {{0x257, 0, 8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   /* DI_speed (speed in kph) */                      \
@@ -25,6 +26,10 @@ static bool tesla_stock_aeb = false;
 static bool tesla_stock_lkas = false;
 static bool tesla_stock_lkas_prev = false;
 
+static uint8_t tesla_stock_steer_type = 0;
+static int tesla_stock_steer_angle = 0;
+static uint8_t tesla_long_control_stack = 0;
+
 // Only Summon is currently supported due to Autopark not setting Autopark state properly
 static bool tesla_autopark = false;
 static bool tesla_autopark_prev = false;
@@ -37,8 +42,9 @@ bool tesla_has_vehicle_bus = false;
 extern uint8_t tesla_mads_screen_button_fingers;
 uint8_t tesla_mads_screen_button_fingers = 0U;
 
-// Runtime Kill Nag. Host sets this through USB 0xF4 bit0, not heartbeat 0xF3.
+// Runtime flags via USB 0xF4: bit0 = Kill Nag, bit1 = bridge long.
 static bool tesla_nag_killer_enabled = false;
+static bool tesla_fsd_long_chill = false;
 static uint8_t tesla_nag_ap_state = 0xFFU;
 static uint8_t tesla_nag_hands_on_require = 0xFFU;
 
@@ -46,10 +52,16 @@ void tesla_set_nag_killer_enabled(bool enabled) {
   tesla_nag_killer_enabled = enabled;
 }
 
+void tesla_set_fsd_long_chill(bool enabled) {
+  tesla_fsd_long_chill = enabled;
+}
+
 static uint8_t tesla_get_counter(const CANPacket_t *msg) {
 
   uint8_t cnt = 0;
-  if (msg->addr == 0x2b9U) {
+  if (msg->addr == 0x209U) {
+    cnt = msg->data[1] & 0x07U;
+  } else if (msg->addr == 0x2b9U) {
     // Signal: DAS_controlCounter
     cnt = msg->data[6] >> 5;
   } else if (msg->addr == 0x488U) {
@@ -71,7 +83,9 @@ static uint8_t tesla_get_counter(const CANPacket_t *msg) {
 
 static int _tesla_get_checksum_byte(const int addr) {
   int checksum_byte = -1;
-  if ((addr == 0x370) || (addr == 0x2b9) || (addr == 0x155)) {
+  if (addr == 0x209) {
+    checksum_byte = 0;
+  } else if ((addr == 0x370) || (addr == 0x2b9) || (addr == 0x155)) {
     // Signal: EPAS3S_sysStatusChecksum, DAS_controlChecksum, ESP_wheelRotationChecksum
     checksum_byte = 7;
   } else if (addr == 0x488) {
@@ -263,6 +277,10 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
   }
 
   if (msg->bus == 2U) {
+    if (msg->addr == 0x209U) {
+      tesla_long_control_stack = msg->data[7] >> 5;
+    }
+
     // DAS_control
     if (msg->addr == 0x2b9U) {
       // "AEB_ACTIVE"
@@ -272,6 +290,8 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
     // DAS_steeringControl
     if (msg->addr == 0x488U) {
       int steering_control_type = msg->data[2] >> 6;
+      tesla_stock_steer_type = (uint8_t)steering_control_type;
+      tesla_stock_steer_angle = (((msg->data[0] & 0x7FU) << 8) | msg->data[1]) - 16384;
       bool tesla_stock_lkas_now = steering_control_type == tesla_get_steer_ctrl_type(2);  // "LANE_KEEP_ASSIST"
 
       // Only consider rising edges while controls are not allowed
@@ -306,6 +326,11 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     .min_accel = 288,       // -3.48 m/s^2
     .inactive_accel = 375,  // 0. m/s^2
   };
+  const LongitudinalLimits TESLA_FSD_LONG_CHILL_LIMITS = {
+    .max_accel = 450,       // 3 m/s^2
+    .min_accel = 250,       // -5.0 m/s^2
+    .inactive_accel = 375,  // 0. m/s^2
+  };
 
   bool tx = true;
   bool violation = false;
@@ -326,15 +351,22 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     bool steer_control_enabled = (steer_control_type == angle_ctrl_type) ||  // ANGLE_CONTROL
                                  (steer_control_type == lkas_ctrl_type);     // LANE_KEEP_ASSIST
 
-    if (steer_angle_cmd_checks_vm(desired_angle, steer_control_enabled, TESLA_STEERING_LIMITS, TESLA_STEERING_PARAMS)) {
-      violation = true;
-    }
+    const int stock_replay_angle_tol = 20;
+    const bool stock_replay = (tesla_stock_steer_type != 0U) &&
+                              (steer_control_type == (int)tesla_stock_steer_type) &&
+                              (SAFETY_ABS(desired_angle - tesla_stock_steer_angle) <= stock_replay_angle_tol);
 
-    bool valid_steer_control_type = (steer_control_type == 0) ||                // NONE
-                                    (steer_control_type == angle_ctrl_type) ||  // ANGLE_CONTROL
-                                    (steer_control_type == lkas_ctrl_type);     // LANE_KEEP_ASSIST
-    if (!valid_steer_control_type) {
-      violation = true;
+    if (!stock_replay) {
+      if (steer_angle_cmd_checks_vm(desired_angle, steer_control_enabled, TESLA_STEERING_LIMITS, TESLA_STEERING_PARAMS)) {
+        violation = true;
+      }
+
+      bool valid_steer_control_type = (steer_control_type == 0) ||                // NONE
+                                      (steer_control_type == angle_ctrl_type) ||  // ANGLE_CONTROL
+                                      (steer_control_type == lkas_ctrl_type);     // LANE_KEEP_ASSIST
+      if (!valid_steer_control_type) {
+        violation = true;
+      }
     }
 
   }
@@ -356,15 +388,13 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     int raw_accel_min = ((msg->data[5] & 0x0FU) << 5) | (msg->data[4] >> 3);
     int acc_state = msg->data[1] >> 4;
 
-    if (tesla_longitudinal) {
-      // Prevent both acceleration from being negative, as this could cause the car to reverse after coming to standstill
-      if ((raw_accel_max < TESLA_LONG_LIMITS.inactive_accel) && (raw_accel_min < TESLA_LONG_LIMITS.inactive_accel)) {
+    if (tesla_longitudinal || tesla_fsd_long_chill) {
+      const LongitudinalLimits active_long_limits = tesla_fsd_long_chill ? TESLA_FSD_LONG_CHILL_LIMITS : TESLA_LONG_LIMITS;
+      if ((raw_accel_max < active_long_limits.inactive_accel) && (raw_accel_min < active_long_limits.inactive_accel)) {
         violation = true;
       }
-
-      // Don't allow any acceleration limits above the safety limits
-      violation |= longitudinal_accel_checks(raw_accel_max, TESLA_LONG_LIMITS);
-      violation |= longitudinal_accel_checks(raw_accel_min, TESLA_LONG_LIMITS);
+      violation |= longitudinal_accel_checks(raw_accel_max, active_long_limits);
+      violation |= longitudinal_accel_checks(raw_accel_min, active_long_limits);
     } else {
       // Can only send cancel longitudinal messages when not controlling longitudinal
       if (acc_state != 13) {  // ACC_CANCEL_GENERIC_SILENT
@@ -376,6 +406,28 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
         violation = true;
       }
     }
+  }
+
+  if (msg->addr == 0x209U) {
+    const uint8_t long_control_stack = msg->data[7] >> 5;
+    uint8_t checksum = (uint8_t)((msg->addr & 0xFFU) + ((msg->addr >> 8) & 0xFFU));
+    for (int i = 1; i < 8; i++) {
+      checksum += msg->data[i];
+    }
+    if (!tesla_fsd_long_chill || (long_control_stack != 3U) || (msg->data[0] != checksum) || tesla_stock_aeb) {
+      violation = true;
+    }
+    int raw_accel_fwd_t0 = ((msg->data[1] >> 5) | (msg->data[2] << 3)) & 0x7FFU;
+    if ((raw_accel_fwd_t0 & 0x400U) != 0U) {
+      raw_accel_fwd_t0 -= 0x800U;
+    }
+    const int accel_fwd_t0 = (raw_accel_fwd_t0 * 12) - 216;
+    const LongitudinalLimits tesla_velocity_profile_limits = {
+      .max_accel = 3000,
+      .min_accel = -5004,
+      .inactive_accel = 0,
+    };
+    violation |= longitudinal_accel_checks(accel_fwd_t0, tesla_velocity_profile_limits);
   }
 
   if (violation) {
@@ -402,9 +454,11 @@ static bool tesla_fwd_hook(int bus_num, int addr) {
         block_msg = true;
       }
 
-      // DAS_control
-      if (tesla_longitudinal && (addr == 0x2b9) && !tesla_stock_aeb) {
-        block_msg = true;
+      if ((tesla_longitudinal || tesla_fsd_long_chill) && (addr == 0x2b9) && !tesla_stock_aeb) {
+        block_msg = tesla_fsd_long_chill ? controls_allowed : true;
+      }
+      if ((tesla_longitudinal || tesla_fsd_long_chill) && (addr == 0x209) && !tesla_stock_aeb) {
+        block_msg = tesla_fsd_long_chill ? (controls_allowed && (tesla_long_control_stack == 3U)) : true;
       }
     }
   }
@@ -417,6 +471,7 @@ static safety_config tesla_init(uint16_t param) {
   static const CanMsg TESLA_M3_Y_TX_MSGS[] = {
     {0x488, 0, 4, .check_relay = true, .disable_static_blocking = true},   // DAS_steeringControl
     {0x2b9, 0, 8, .check_relay = false},                                   // DAS_control (for cancel)
+    {0x209, 0, 8, .check_relay = false},                                   // DAS_longControl stack 3
     {0x27D, 0, 3, .check_relay = true, .disable_static_blocking = true},   // APS_eacMonitor
     {0x370, 2, 8, .check_relay = false},                                   // EPAS3S_sysStatus counter+1 echo
     {0x3E9, 1, 8, .check_relay = false},                                   // DAS_bodyControls cancel turn
@@ -425,6 +480,7 @@ static safety_config tesla_init(uint16_t param) {
   static const CanMsg TESLA_M3_Y_LONG_TX_MSGS[] = {
     {0x488, 0, 4, .check_relay = true, .disable_static_blocking = true},  // DAS_steeringControl
     {0x2b9, 0, 8, .check_relay = true, .disable_static_blocking = true},  // DAS_control
+    {0x209, 0, 8, .check_relay = true, .disable_static_blocking = true},  // DAS_longControl stack 3
     {0x27D, 0, 3, .check_relay = true, .disable_static_blocking = true},  // APS_eacMonitor
     {0x370, 2, 8, .check_relay = false},                                  // EPAS3S_sysStatus counter+1 echo
     {0x3E9, 1, 8, .check_relay = false},                                  // DAS_bodyControls cancel turn
@@ -437,6 +493,8 @@ static safety_config tesla_init(uint16_t param) {
   const uint16_t TESLA_FLAG_LONGITUDINAL_CONTROL = 1;
   tesla_longitudinal = GET_FLAG(param, TESLA_FLAG_LONGITUDINAL_CONTROL);
 #endif
+  const uint16_t TESLA_FLAG_FSD_LONG_CHILL = 4;
+  tesla_fsd_long_chill = GET_FLAG(param, TESLA_FLAG_FSD_LONG_CHILL);
 
   const uint16_t TESLA_PARAM_SP_VEHICLE_BUS = 1;
   const uint16_t TESLA_PARAM_SP_MADS_SCREEN_BUTTON_3_FINGER = 2;
@@ -458,6 +516,9 @@ static safety_config tesla_init(uint16_t param) {
   tesla_stock_aeb = false;
   tesla_stock_lkas = false;
   tesla_stock_lkas_prev = false;
+  tesla_stock_steer_type = 0;
+  tesla_stock_steer_angle = 0;
+  tesla_long_control_stack = 0;
   tesla_nag_ap_state = 0xFFU;
   tesla_nag_hands_on_require = 0xFFU;
   // we need to assume Autopark/Summon on startup since DI_state is a low freq msg.

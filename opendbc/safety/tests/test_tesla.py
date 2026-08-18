@@ -19,6 +19,7 @@ from opendbc.sunnypilot.car.tesla.values import TeslaSafetyFlagsSP
 MSG_DAS_steeringControl = 0x488
 MSG_APS_eacMonitor = 0x27d
 MSG_DAS_Control = 0x2b9
+MSG_DAS_LongControl = 0x209
 MSG_EPAS_Sys_Status = 0x370
 MSG_DAS_Status = 0x39B
 MSG_DAS_Body_Controls = 0x3E9
@@ -37,7 +38,7 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
   RELAY_MALFUNCTION_ADDRS = {0: (MSG_DAS_steeringControl, MSG_APS_eacMonitor)}
   FWD_BLACKLISTED_ADDRS = {2: [MSG_DAS_steeringControl, MSG_APS_eacMonitor]}
   TX_MSGS = [[MSG_DAS_steeringControl, 0], [MSG_APS_eacMonitor, 0], [MSG_DAS_Control, 0],
-             [MSG_EPAS_Sys_Status, 2], [MSG_DAS_Body_Controls, 1]]
+             [MSG_DAS_LongControl, 0], [MSG_EPAS_Sys_Status, 2], [MSG_DAS_Body_Controls, 1]]
 
   STANDSTILL_THRESHOLD = 0.1
   GAS_PRESSED_THRESHOLD = 3
@@ -350,6 +351,43 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
       self.assertTrue(self._tx(self._angle_cmd_msg(0, True)))
       self.assertTrue(self._tx(self._long_control_msg(0, acc_state=self.acc_states["ACC_CANCEL_GENERIC_SILENT"])))
       self.assertEqual(self.LONGITUDINAL, self._tx(self._long_control_msg(0, acc_state=self.acc_states["ACC_ON"])))
+
+  def _rx_long_control_stack(self, stack):
+    dat = bytearray(8)
+    dat[7] = (stack & 0x7) << 5
+    checksum = (MSG_DAS_LongControl & 0xFF) + ((MSG_DAS_LongControl >> 8) & 0xFF)
+    for i in range(1, 8):
+      checksum += dat[i]
+    dat[0] = checksum & 0xFF
+    self.assertTrue(self._rx(make_msg(2, MSG_DAS_LongControl, 8, bytes(dat))))
+
+  def test_fsd_long_chill_fwd(self):
+    self._rx(self._pcm_status_msg(False, 0))
+    self.safety.tesla_set_fsd_long_chill(False)
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+    self.safety.tesla_set_fsd_long_chill(True)
+    self.safety.set_controls_allowed(False)
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+    self.safety.set_controls_allowed(True)
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+    # 0x209 is only replaced when the last stock stack is 3.
+    self._rx_long_control_stack(2)
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+    self._rx_long_control_stack(3)
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+
+  def test_stock_replay_tx_after_controls_disallowed(self):
+    self._rx(self._pcm_status_msg(False, 0))
+    self.safety.set_controls_allowed(False)
+    angle = 5.0
+    angle_ctrl = self.steer_control_types["ANGLE_CONTROL"]
+    self.assertTrue(self._rx(self._angle_cmd_msg(angle, angle_ctrl, bus=2)))
+    self.assertTrue(self._tx(self._angle_cmd_msg(angle, angle_ctrl, bus=0)))
+    self.assertFalse(self._tx(self._angle_cmd_msg(angle + 5.0, angle_ctrl, bus=0)))
+    self.assertTrue(self._rx(self._angle_cmd_msg(0.0, self.steer_control_types["NONE"], bus=2)))
+    self.assertFalse(self._tx(self._angle_cmd_msg(0.0, angle_ctrl, bus=0)))
 
   def test_steering_control_type(self):
     # Only angle control is allowed (no LANE_KEEP_ASSIST or EMERGENCY_LANE_KEEP)

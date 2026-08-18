@@ -50,13 +50,17 @@ class TestFsdLatBridge(unittest.TestCase):
     self.CP = CarInterface.get_non_essential_params("TESLA_MODEL_Y")
     self.dbc_names = {Bus.party: DBC[self.CP.carFingerprint][Bus.party]}
 
-  def controller(self, bridge=False, mix=False):
+  def controller(self, bridge=False, mix=False, long_chill=False):
     CP_SP = structs.CarParamsSP()
     if bridge:
       CP_SP.flags |= int(TeslaFlagsSP.FSD_BRIDGE_LAT)
     if mix:
       CP_SP.flags |= int(TeslaFlagsSP.COOP_STEERING)
-    return CarController(self.dbc_names, self.CP, CP_SP)
+    if long_chill:
+      CP_SP.flags |= int(TeslaFlagsSP.FSD_LONG_CHILL)
+    cc = CarController(self.dbc_names, self.CP, CP_SP)
+    cc._params = None
+    return cc
 
   def test_bridge_uses_negated_fsd_angle(self):
     cc = self.controller(bridge=True)

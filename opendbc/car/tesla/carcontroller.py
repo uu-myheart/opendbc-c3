@@ -30,13 +30,44 @@ class CarController(CarControllerBase):
     self.coop_steer = CoopSteeringCarController()
     self.fsd_bridge_active = False
     self.das_body_controls_counter_last = None
+    self.das_control_counter_last = None
+    self.das_long_control_counter_last = None
     self.packer = CANPacker(dbc_names[Bus.party])
     vehicle_packer = CANPacker("tesla_modely_das_bodycontrols")
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
 
+    # Dynamic accel curve packed into CP_SP.flags (same encoding as openpilot).
+    accel_start_units = (self.CP_SP.flags & TeslaFlagsSP.FSD_LONG_CHILL_DYNAMIC_ACCEL_START_MASK.value) >> 8
+    accel_end_units = (self.CP_SP.flags & TeslaFlagsSP.FSD_LONG_CHILL_DYNAMIC_ACCEL_END_MASK.value) >> 15
+    speed_start_units = (self.CP_SP.flags & TeslaFlagsSP.FSD_LONG_CHILL_DYNAMIC_SPEED_START_MASK.value) >> 22
+    speed_end_units = (self.CP_SP.flags & TeslaFlagsSP.FSD_LONG_CHILL_DYNAMIC_SPEED_END_MASK.value) >> 27
+    self.fsd_long_chill_accel_start = accel_start_units * 0.04 if accel_start_units else 1.68
+    self.fsd_long_chill_accel_end = accel_end_units * 0.04 if accel_end_units else 0.68
+    self.fsd_long_chill_speed_start = speed_start_units * 5.0
+    self.fsd_long_chill_speed_end = max(speed_end_units * 5.0, self.fsd_long_chill_speed_start + 5.0)
+
     # Vehicle model used for lateral limiting
     self.VM = VehicleModel(get_safety_CP())
+
+  def _bridge_lat_on(self):
+    if self._params is not None:
+      return bool(self._params.get_bool("TeslaFsdBridgeLat"))
+    return bool(self.CP_SP.flags & TeslaFlagsSP.FSD_BRIDGE_LAT)
+
+  def _bridge_long_on(self):
+    if self._params is not None:
+      return bool(self._params.get_bool("TeslaFsdLongChill"))
+    return bool(self.CP_SP.flags & TeslaFlagsSP.FSD_LONG_CHILL)
+
+  def _get_fsd_long_chill_accel_max(self, v_ego):
+    speed_kph = v_ego * 3.6
+    accel_max = np.interp(
+      speed_kph,
+      [self.fsd_long_chill_speed_start, self.fsd_long_chill_speed_end],
+      [self.fsd_long_chill_accel_start, self.fsd_long_chill_accel_end],
+    )
+    return np.floor((accel_max + 1e-9) / 0.04) * 0.04
 
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
@@ -59,8 +90,7 @@ class CarController(CarControllerBase):
     lat_active = CC.latActive and CS.hands_on_level < 3
 
     if self.frame % CarControllerParams.STEER_STEP == 0:
-      fsd_bridge_enabled = bool(self.CP_SP.flags & TeslaFlagsSP.FSD_BRIDGE_LAT)
-      fsd_bridge_active = fsd_bridge_enabled
+      fsd_bridge_active = self._bridge_lat_on()
       if fsd_bridge_active:
         # Tesla CAN steering angles use the opposite sign from openpilot's convention.
         stock = CS.das_steering_control
@@ -87,8 +117,26 @@ class CarController(CarControllerBase):
     if self.frame % 10 == 0:
       can_sends.append(self.tesla_can.create_steering_allowed())
 
-    # Longitudinal control
-    if self.CP.openpilotLongitudinalControl:
+    # FSD long bridge takes priority over Alpha Longitudinal (same as openpilot).
+    if self._bridge_long_on():
+      cap = self._get_fsd_long_chill_accel_max(CS.out.vEgo)
+      if CS.out.cruiseState.enabled:
+        das_long = getattr(CS, "das_long_control", None)
+        if das_long is not None:
+          long_stack = int(das_long["DAS_longControlStack"])
+          long_counter = int(das_long["DAS_longControlCounter"])
+          if long_stack == 3 and long_counter != self.das_long_control_counter_last:
+            can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long, cap))
+            self.das_long_control_counter_last = long_counter
+        stock_counter = int(CS.das_control["DAS_controlCounter"])
+        if stock_counter != self.das_control_counter_last and not CS.out.stockAeb:
+          can_sends.append(self.tesla_can.create_longitudinal_bridge(CS.das_control, cap))
+          self.das_control_counter_last = stock_counter
+      else:
+        self.das_control_counter_last = None
+        self.das_long_control_counter_last = None
+
+    elif self.CP.openpilotLongitudinalControl:
       if self.frame % 4 == 0:
         state = 13 if CC.cruiseControl.cancel else 4  # 4=ACC_ON, 13=ACC_CANCEL_GENERIC_SILENT
         accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))

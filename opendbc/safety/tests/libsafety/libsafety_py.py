@@ -62,6 +62,7 @@ bool safety_inject_hook(const CANPacket_t *rx, CANPacket_t *tx, uint8_t *tx_bus)
 int safety_fwd_hook(int bus_num, int addr);
 int set_safety_hooks(uint16_t mode, uint16_t param);
 void tesla_set_nag_killer_enabled(bool enabled);
+void tesla_set_fsd_long_chill(bool enabled);
 
 void set_controls_allowed(bool c);
 bool get_controls_allowed(void);
