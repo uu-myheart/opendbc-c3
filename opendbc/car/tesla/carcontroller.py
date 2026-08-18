@@ -60,26 +60,25 @@ class CarController(CarControllerBase):
 
     if self.frame % CarControllerParams.STEER_STEP == 0:
       fsd_bridge_enabled = bool(self.CP_SP.flags & TeslaFlagsSP.FSD_BRIDGE_LAT)
-      fsd_bridge_active = bool(fsd_bridge_enabled and getattr(CS, "stock_ap_lateral_active", False) and
-                               getattr(CS, "das_steering_control", None) is not None)
+      fsd_bridge_active = fsd_bridge_enabled
       if fsd_bridge_active:
         # Tesla CAN steering angles use the opposite sign from openpilot's convention.
-        desired_angle = -float(CS.das_steering_control["DAS_steeringAngleRequest"])
+        stock = CS.das_steering_control
+        desired_angle = -float(stock["DAS_steeringAngleRequest"])
       else:
         desired_angle = actuators.steeringAngleDeg
 
-      # Angular rate limit based on speed
-      self.apply_angle_last = apply_steer_angle_limits_vm(desired_angle, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
-                                                          lat_active, CarControllerParams, self.VM)
-
+      self.apply_angle_last = apply_steer_angle_limits_vm(desired_angle, self.apply_angle_last, CS.out.vEgoRaw,
+                                                          CS.out.steeringAngleDeg, lat_active, CarControllerParams, self.VM)
       apply_angle, steer_enabled = self.coop_steer.update(self.apply_angle_last, lat_active, self.CP_SP, CS, self.VM)
       self.apply_angle_mixed = apply_angle
+
       if fsd_bridge_active:
         can_sends.append(self.tesla_can.create_steering_control(
           apply_angle,
-          steer_enabled,
-          control_type=CS.das_steering_control["DAS_steeringControlType"],
-          haptic_request=CS.das_steering_control["DAS_steeringHapticRequest"],
+          True,
+          control_type=int(stock["DAS_steeringControlType"]),
+          haptic_request=stock["DAS_steeringHapticRequest"],
         ))
       else:
         can_sends.append(self.tesla_can.create_steering_control(apply_angle, steer_enabled))

@@ -73,21 +73,33 @@ class TestFsdLatBridge(unittest.TestCase):
     self.assertFalse(cc.fsd_bridge_active)
     self.assertGreater(actuators.steeringAngleDeg, 0)
 
-  def test_inactive_bridge_falls_back_to_comma(self):
+  def test_bridge_type_zero_stays_none(self):
     cc = self.controller(bridge=True)
     CS = make_cs(angle_request=12.0, control_type=0, ap_state=0)
-    actuators, _ = cc.update(make_cc(steer_angle=4.0), SimpleNamespace(), CS, 0)
-    self.assertFalse(cc.fsd_bridge_active)
-    self.assertGreater(actuators.steeringAngleDeg, 0)
+    actuators, sends = cc.update(make_cc(lat_active=True, steer_angle=4.0), SimpleNamespace(), CS, 0)
+    self.assertTrue(cc.fsd_bridge_active)
+    self.assertEqual(sends[0][0], 0x488)
+    self.assertEqual(sends[0][1][2] >> 6, 0)
 
-  def test_bridge_without_fsd_frame_uses_comma(self):
+
+  def _steer_type(self, sends):
+    addr, dat, _bus = sends[0]
+    self.assertEqual(addr, 0x488)
+    return dat[2] >> 6
+
+  def test_bridge_keeps_stock_type_when_lat_inactive(self):
     cc = self.controller(bridge=True)
-    CS = make_cs()
-    CS.das_steering_control = None
-    CS.stock_ap_lateral_active = False
-    actuators, _ = cc.update(make_cc(steer_angle=4.0), SimpleNamespace(), CS, 0)
+    CS = make_cs(angle_request=12.0, control_type=1, ap_state=8)
+    _, sends = cc.update(make_cc(lat_active=False, steer_angle=4.0), SimpleNamespace(), CS, 0)
+    self.assertTrue(cc.fsd_bridge_active)
+    self.assertEqual(self._steer_type(sends), 1)
+
+  def test_no_bridge_lat_inactive_sends_none(self):
+    cc = self.controller(bridge=False)
+    CS = make_cs(angle_request=12.0, control_type=1, ap_state=6)
+    _, sends = cc.update(make_cc(lat_active=False), SimpleNamespace(), CS, 0)
     self.assertFalse(cc.fsd_bridge_active)
-    self.assertGreater(actuators.steeringAngleDeg, 0)
+    self.assertEqual(self._steer_type(sends), 0)
 
 
 if __name__ == "__main__":
