@@ -7,6 +7,7 @@ from opendbc.car.tesla.teslacan import TeslaCAN
 from opendbc.car.tesla.values import CarControllerParams
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.sunnypilot.car.tesla.coop_steering import CoopSteeringCarController
+from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
 
 
 def get_safety_CP():
@@ -22,6 +23,7 @@ class CarController(CarControllerBase):
     self.apply_angle_last = 0
     self.apply_angle_mixed = 0
     self.coop_steer = CoopSteeringCarController()
+    self.fsd_bridge_active = False
     self.packer = CANPacker(dbc_names[Bus.party])
     self.tesla_can = TeslaCAN(CP, self.packer)
 
@@ -38,14 +40,31 @@ class CarController(CarControllerBase):
     lat_active = CC.latActive and CS.hands_on_level < 3
 
     if self.frame % CarControllerParams.STEER_STEP == 0:
+      fsd_bridge_enabled = bool(self.CP_SP.flags & TeslaFlagsSP.FSD_BRIDGE_LAT)
+      fsd_bridge_active = bool(fsd_bridge_enabled and getattr(CS, "stock_ap_lateral_active", False) and
+                               getattr(CS, "das_steering_control", None) is not None)
+      if fsd_bridge_active:
+        # Tesla CAN steering angles use the opposite sign from openpilot's convention.
+        desired_angle = -float(CS.das_steering_control["DAS_steeringAngleRequest"])
+      else:
+        desired_angle = actuators.steeringAngleDeg
+
       # Angular rate limit based on speed
-      self.apply_angle_last = apply_steer_angle_limits_vm(actuators.steeringAngleDeg, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
+      self.apply_angle_last = apply_steer_angle_limits_vm(desired_angle, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
                                                           lat_active, CarControllerParams, self.VM)
 
       apply_angle, steer_enabled = self.coop_steer.update(self.apply_angle_last, lat_active, self.CP_SP, CS, self.VM)
       self.apply_angle_mixed = apply_angle
-      # Always use ANGLE semantics. Software VTB replaces the old LKAS control_type mix.
-      can_sends.append(self.tesla_can.create_steering_control(apply_angle, steer_enabled, 1))
+      if fsd_bridge_active:
+        can_sends.append(self.tesla_can.create_steering_control(
+          apply_angle,
+          steer_enabled,
+          control_type=CS.das_steering_control["DAS_steeringControlType"],
+          haptic_request=CS.das_steering_control["DAS_steeringHapticRequest"],
+        ))
+      else:
+        can_sends.append(self.tesla_can.create_steering_control(apply_angle, steer_enabled))
+      self.fsd_bridge_active = fsd_bridge_active
 
     if self.frame % 10 == 0:
       can_sends.append(self.tesla_can.create_steering_allowed())

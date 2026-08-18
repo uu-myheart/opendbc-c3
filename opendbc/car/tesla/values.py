@@ -112,10 +112,16 @@ GEAR_MAP = {
 }
 
 
+TESLA_MAX_LATERAL_ACCEL = 5.0  # m/s^2
+TESLA_MAX_LATERAL_JERK = 4.2  # m/s^3
+
+
 class CarControllerParams:
   ANGLE_LIMITS: AngleSteeringLimitsVM = AngleSteeringLimitsVM(
     # EPAS faults above this angle
     360,  # deg
+    MAX_LATERAL_ACCEL=TESLA_MAX_LATERAL_ACCEL,
+    MAX_LATERAL_JERK=TESLA_MAX_LATERAL_JERK,
     # limit angle rate to both prevent a fault and for low speed comfort (~12 mph rate down to 0 mph)
     MAX_ANGLE_RATE=5,  # deg/20ms frame, EPS faults at 12 at a standstill
   )

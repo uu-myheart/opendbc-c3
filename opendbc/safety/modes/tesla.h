@@ -286,10 +286,6 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
       violation = true;
     }
 
-    if (tesla_stock_lkas) {
-      // Don't allow any steering commands when stock LKAS is active
-      violation = true;
-    }
   }
 
   // DAS_control: longitudinal control message
@@ -349,7 +345,9 @@ static bool tesla_fwd_hook(int bus_num, int addr) {
       }
 
       // DAS_steeringControl
-      if ((addr == 0x488) && !tesla_stock_lkas) {
+      if (addr == 0x488) {
+        // Always replace stock FSD/Autosteer lateral. FSD-Lat selects the
+        // replacement angle source in CarController; stock must not reach EPS.
         block_msg = true;
       }
 

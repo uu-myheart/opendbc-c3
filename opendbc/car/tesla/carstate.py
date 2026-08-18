@@ -1,11 +1,10 @@
 import copy
 from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, structs
-from opendbc.car.carlog import carlog
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.tesla.teslacan import get_steer_ctrl_type
-from opendbc.car.tesla.values import DBC, CANBUS, GEAR_MAP, STEER_THRESHOLD, TeslaFlags
+from opendbc.car.tesla.values import DBC, CANBUS, GEAR_MAP, STEER_THRESHOLD
 
 from opendbc.sunnypilot.car.tesla.carstate_ext import CarStateExt
 
@@ -22,11 +21,12 @@ class CarState(CarStateBase, CarStateExt):
     self.autopark = False
     self.autopark_prev = False
     self.cruise_enabled_prev = False
-    self.fsd14_error_logged = False
-    self.suspected_fsd14 = False
 
     self.hands_on_level = 0
     self.das_control = None
+    self.das_steering_control = None
+    self.stock_ap_lateral_active = False
+    self.autopilot_state = 0
 
   def update_autopark_state(self, autopark_state: str, cruise_enabled: bool):
     autopark_now = autopark_state in ("ACTIVE", "COMPLETE", "SELFPARK_STARTED")
@@ -116,30 +116,23 @@ class CarState(CarStateBase, CarStateExt):
     # FSD switched from using ANGLE_CONTROL to LANE_KEEP_ASSIST to likely keep the old steering override disengage logic.
     # LKAS switched from LANE_KEEP_ASSIST to ANGLE_CONTROL to likely allow overriding LKAS events smoothly
     lkas_ctrl_type = get_steer_ctrl_type(self.CP.flags, 2)
-    ret.stockLkas = cp_ap_party.vl["DAS_steeringControl"]["DAS_steeringControlType"] == lkas_ctrl_type  # LANE_KEEP_ASSIST
+    das_steering_control = cp_ap_party.vl["DAS_steeringControl"]
+    steering_control_type = int(das_steering_control["DAS_steeringControlType"])
+    ret.stockLkas = steering_control_type == lkas_ctrl_type  # LANE_KEEP_ASSIST
 
-    # Stock Autosteer should be off (includes FSD)
-    # TODO: find for TESLA_MODEL_X and HW2.5 vehicles
-    if not (self.CP.flags & TeslaFlags.MISSING_DAS_SETTINGS):
-      ret.invalidLkasSetting = cp_ap_party.vl["DAS_settings"]["DAS_autosteerEnabled"] != 0
+    # Preserve the stock AP/FSD lateral command for the FSD-Lat bridge.
+    # DAS_autopilotState values 0, 1, and 2 are DISABLED, UNAVAILABLE, and AVAILABLE.
+    self.autopilot_state = int(cp_ap_party.vl["DAS_status"]["DAS_autopilotState"])
+    self.stock_ap_lateral_active = self.autopilot_state not in (0, 1, 2) and steering_control_type != 0
 
-      # Because we don't have FSD 14 detection outside of a set of FW, we should check if this FW is accidentally missing from FSD_14_FW
-      # 1. If in Autosteer or FSD, already caught by invalidLkasSetting
-      # 2. If in TACC and DAS ever sends ANGLE_CONTROL (1), we can infer it's trying to do LKAS on FSD 14+
-      angle_control = cp_ap_party.vl["DAS_steeringControl"]["DAS_steeringControlType"] == 1  # ANGLE_CONTROL
-      if not ret.invalidLkasSetting and angle_control and not self.CP.flags & TeslaFlags.FSD_14:
-        self.suspected_fsd14 = True
-
-      if self.suspected_fsd14:
-        ret.invalidLkasSetting = True
-        if not self.fsd14_error_logged:
-          carlog.error("FSD 14 detected, but FW not in FSD_14_FW set")
-          self.fsd14_error_logged = True
+    # Allow engagement while stock Autosteer/FSD is active (same as openpilot FSD bridge).
+    ret.invalidLkasSetting = False
 
     # Buttons # ToDo: add Gap adjust button
 
     # Messages needed by carcontroller
     self.das_control = copy.copy(cp_ap_party.vl["DAS_control"])
+    self.das_steering_control = copy.copy(das_steering_control)
 
     CarStateExt.update(self, ret, ret_sp, can_parsers)
 

@@ -291,10 +291,10 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, no_lkas_msg_cam.addr))
     self.assertTrue(self._tx(no_lkas_msg))
 
-    # stock system sends LKAS -> forwarding, and OP is not allowed to TX
+    # stock system sends LKAS -> still blocked (always replace 0x488), OP may TX
     self.assertEqual(1, self._rx(lkas_msg_cam))
-    self.assertEqual(0, self.safety.safety_fwd_hook(2, lkas_msg_cam.addr))
-    self.assertFalse(self._tx(no_lkas_msg))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, lkas_msg_cam.addr))
+    self.assertTrue(self._tx(no_lkas_msg))
 
   def test_angle_cmd_when_enabled(self):
     # We properly test lateral acceleration and jerk below

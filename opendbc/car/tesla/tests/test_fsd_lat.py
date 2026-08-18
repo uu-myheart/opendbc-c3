@@ -1,0 +1,94 @@
+import unittest
+from types import SimpleNamespace
+
+from opendbc.car import Bus, structs
+from opendbc.car.tesla.carcontroller import CarController
+from opendbc.car.tesla.interface import CarInterface
+from opendbc.car.tesla.values import DBC
+from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
+
+
+class Actuators:
+  def __init__(self, steer_angle=3.0):
+    self.steeringAngleDeg = steer_angle
+    self.accel = 0.0
+
+  def as_builder(self):
+    return self
+
+
+def make_cs(angle_request=10.0, control_type=2, haptic=1, ap_state=3, v_ego=20.0):
+  out = structs.CarState()
+  out.vEgo = v_ego
+  out.vEgoRaw = v_ego
+  out.steeringAngleDeg = 0.0
+  out.steeringTorque = 0.0
+  return SimpleNamespace(
+    out=out,
+    hands_on_level=0,
+    stock_ap_lateral_active=ap_state not in (0, 1, 2) and control_type != 0,
+    das_steering_control={
+      "DAS_steeringAngleRequest": angle_request,
+      "DAS_steeringControlType": control_type,
+      "DAS_steeringHapticRequest": haptic,
+    },
+    das_control={"DAS_controlCounter": 0},
+  )
+
+
+def make_cc(lat_active=True, steer_angle=3.0):
+  return SimpleNamespace(
+    latActive=lat_active,
+    actuators=Actuators(steer_angle),
+    cruiseControl=SimpleNamespace(cancel=False),
+    longActive=False,
+  )
+
+
+class TestFsdLatBridge(unittest.TestCase):
+  def setUp(self):
+    self.CP = CarInterface.get_non_essential_params("TESLA_MODEL_Y")
+    self.dbc_names = {Bus.party: DBC[self.CP.carFingerprint][Bus.party]}
+
+  def controller(self, bridge=False, mix=False):
+    CP_SP = structs.CarParamsSP()
+    if bridge:
+      CP_SP.flags |= int(TeslaFlagsSP.FSD_BRIDGE_LAT)
+    if mix:
+      CP_SP.flags |= int(TeslaFlagsSP.COOP_STEERING)
+    return CarController(self.dbc_names, self.CP, CP_SP)
+
+  def test_bridge_uses_negated_fsd_angle(self):
+    cc = self.controller(bridge=True)
+    CS = make_cs(angle_request=12.0, control_type=2)
+    actuators, sends = cc.update(make_cc(steer_angle=1.0), SimpleNamespace(), CS, 0)
+    self.assertTrue(sends)
+    self.assertTrue(cc.fsd_bridge_active)
+    self.assertLess(actuators.steeringAngleDeg, 0)
+
+  def test_no_bridge_uses_comma_angle(self):
+    cc = self.controller(bridge=False)
+    CS = make_cs(angle_request=12.0)
+    actuators, _ = cc.update(make_cc(steer_angle=4.0), SimpleNamespace(), CS, 0)
+    self.assertFalse(cc.fsd_bridge_active)
+    self.assertGreater(actuators.steeringAngleDeg, 0)
+
+  def test_inactive_bridge_falls_back_to_comma(self):
+    cc = self.controller(bridge=True)
+    CS = make_cs(angle_request=12.0, control_type=0, ap_state=0)
+    actuators, _ = cc.update(make_cc(steer_angle=4.0), SimpleNamespace(), CS, 0)
+    self.assertFalse(cc.fsd_bridge_active)
+    self.assertGreater(actuators.steeringAngleDeg, 0)
+
+  def test_bridge_without_fsd_frame_uses_comma(self):
+    cc = self.controller(bridge=True)
+    CS = make_cs()
+    CS.das_steering_control = None
+    CS.stock_ap_lateral_active = False
+    actuators, _ = cc.update(make_cc(steer_angle=4.0), SimpleNamespace(), CS, 0)
+    self.assertFalse(cc.fsd_bridge_active)
+    self.assertGreater(actuators.steeringAngleDeg, 0)
+
+
+if __name__ == "__main__":
+  unittest.main()
