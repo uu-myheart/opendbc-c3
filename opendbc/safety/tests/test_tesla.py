@@ -12,13 +12,15 @@ from opendbc.car.vehicle_model import VehicleModel
 from opendbc.can import CANDefine
 from opendbc.safety.tests.libsafety import libsafety_py
 import opendbc.safety.tests.common as common
-from opendbc.safety.tests.common import CANPackerSafety, MAX_SPEED_DELTA, MAX_WRONG_COUNTERS, away_round, round_speed
+from opendbc.safety.tests.common import CANPackerSafety, MAX_SPEED_DELTA, MAX_WRONG_COUNTERS, away_round, make_msg, round_speed
 
 from opendbc.sunnypilot.car.tesla.values import TeslaSafetyFlagsSP
 
 MSG_DAS_steeringControl = 0x488
 MSG_APS_eacMonitor = 0x27d
 MSG_DAS_Control = 0x2b9
+MSG_EPAS_Sys_Status = 0x370
+MSG_DAS_Status = 0x39B
 
 
 def round_angle(apply_angle, can_offset=0):
@@ -33,7 +35,8 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
 
   RELAY_MALFUNCTION_ADDRS = {0: (MSG_DAS_steeringControl, MSG_APS_eacMonitor)}
   FWD_BLACKLISTED_ADDRS = {2: [MSG_DAS_steeringControl, MSG_APS_eacMonitor]}
-  TX_MSGS = [[MSG_DAS_steeringControl, 0], [MSG_APS_eacMonitor, 0], [MSG_DAS_Control, 0]]
+  TX_MSGS = [[MSG_DAS_steeringControl, 0], [MSG_APS_eacMonitor, 0], [MSG_DAS_Control, 0],
+             [MSG_EPAS_Sys_Status, 2]]
 
   STANDSTILL_THRESHOLD = 0.1
   GAS_PRESSED_THRESHOLD = 3
@@ -77,6 +80,7 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     self.safety = libsafety_py.libsafety
     self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, self.SAFETY_PARAM)
     self.safety.init_tests()
+    self.safety.tesla_set_nag_killer_enabled(True)
 
   def _angle_cmd_msg(self, angle: float, state: bool | int, increment_timer: bool = True, bus: int = 0):
     # If FSD 14, translate steer control type to new flipped definition
@@ -95,6 +99,81 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
               "EPAS3S_sysStatusCounter": self.cnt_epas % 16}
     self.__class__.cnt_epas += 1
     return self.packer.make_can_msg_safety("EPAS3S_sysStatus", 0, values)
+
+  def test_epas_echo_tx_whitelist(self):
+    self.assertTrue(self._rx(self._pcm_status_msg(False)))
+    self.assertTrue(self._tx(make_msg(2, MSG_EPAS_Sys_Status, 8)))
+    self.assertFalse(self._tx(make_msg(0, MSG_EPAS_Sys_Status, 8)))
+    self.assertFalse(self._tx(make_msg(2, MSG_EPAS_Sys_Status, 7)))
+
+  def test_epas_original_still_forwards(self):
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, MSG_EPAS_Sys_Status))
+
+  def _nag_status_msg(self, ap_state: int, hands_on_require: int, addr: int = MSG_DAS_Status):
+    msg = make_msg(2, addr, 8)
+    msg[0].data[0] = ap_state & 0xF
+    msg[0].data[5] = (hands_on_require & 0xF) << 2
+    return msg
+
+  def _nag_inject(self, msg):
+    echo = libsafety_py.ffi.new("CANPacket_t *")
+    tx_bus = libsafety_py.ffi.new("uint8_t *")
+    injected = self.safety.safety_inject_hook(msg, echo, tx_bus)
+    return injected, echo, tx_bus[0]
+
+  def test_nag_echo_conditions_and_payload(self):
+    epas = make_msg(0, MSG_EPAS_Sys_Status, 8)
+    epas[0].data[0:8] = bytes((0x11, 0x22, 0xA5, 0x66, 0x2A, 0x77, 0xBE, 0x00))
+
+    # No DAS context, inactive AP, detected hands, real hands, and unrelated
+    # hands-on states must not create an echo.
+    self.assertFalse(self._nag_inject(epas)[0])
+    for ap_state, requirement in ((2, 2), (3, 1), (3, 0), (3, 5)):
+      self.assertFalse(self._nag_inject(self._nag_status_msg(ap_state, requirement))[0])
+      self.assertFalse(self._nag_inject(epas)[0])
+
+    self.assertFalse(self._nag_inject(self._nag_status_msg(3, 2))[0])
+    epas[0].data[4] = 0x80
+    self.assertFalse(self._nag_inject(epas)[0])
+    epas[0].data[4] = 0x2A
+
+    expected_raw = {2: 2170, 3: 2280, 4: 2280}
+    for requirement, torque_raw in expected_raw.items():
+      self.assertFalse(self._nag_inject(self._nag_status_msg(6, requirement))[0])
+      injected, echo, bus = self._nag_inject(epas)
+      self.assertTrue(injected)
+      self.assertEqual(2, bus)
+      self.assertEqual(2, echo[0].bus)
+      self.assertEqual(MSG_EPAS_Sys_Status, echo[0].addr)
+      self.assertEqual((torque_raw >> 8) & 0xF, echo[0].data[2] & 0xF)
+      self.assertEqual(torque_raw & 0xFF, echo[0].data[3])
+      self.assertEqual(1, echo[0].data[4] >> 6)
+      self.assertEqual(0xF, echo[0].data[6] & 0xF)
+      expected_checksum = (0x73 + sum(echo[0].data[0:7])) & 0xFF
+      self.assertEqual(expected_checksum, echo[0].data[7])
+      self.assertTrue(self._tx(echo))
+
+  def test_nag_echo_runtime_switch(self):
+    epas = make_msg(0, MSG_EPAS_Sys_Status, 8)
+    self._nag_inject(self._nag_status_msg(3, 2))
+
+    self.safety.tesla_set_nag_killer_enabled(False)
+    self.assertFalse(self._nag_inject(epas)[0])
+    self.safety.tesla_set_nag_killer_enabled(True)
+    self.assertTrue(self._nag_inject(epas)[0])
+    self.safety.tesla_set_nag_killer_enabled(False)
+    self.assertFalse(self._nag_inject(epas)[0])
+
+  def test_nag_echo_counter_wrap_and_state_reset(self):
+    epas = make_msg(0, MSG_EPAS_Sys_Status, 8)
+    epas[0].data[6] = 0xAF
+    self._nag_inject(self._nag_status_msg(3, 2, addr=0x399))
+    injected, echo, _ = self._nag_inject(epas)
+    self.assertTrue(injected)
+    self.assertEqual(0, echo[0].data[6] & 0xF)
+
+    self._reset_safety_hooks()
+    self.assertFalse(self._nag_inject(epas)[0])
 
   def _user_brake_msg(self, brake, quality_flag: bool = True):
     values = {"ESP_driverBrakeApply": 2 if brake else 1}

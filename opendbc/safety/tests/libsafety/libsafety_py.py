@@ -58,8 +58,10 @@ class CANPacket:
 ffi.cdef("""
 bool safety_rx_hook(CANPacket_t *msg);
 bool safety_tx_hook(CANPacket_t *msg);
+bool safety_inject_hook(const CANPacket_t *rx, CANPacket_t *tx, uint8_t *tx_bus);
 int safety_fwd_hook(int bus_num, int addr);
 int set_safety_hooks(uint16_t mode, uint16_t param);
+void tesla_set_nag_killer_enabled(bool enabled);
 
 void set_controls_allowed(bool c);
 bool get_controls_allowed(void);

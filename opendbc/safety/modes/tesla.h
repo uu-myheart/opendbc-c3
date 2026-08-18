@@ -37,6 +37,15 @@ bool tesla_has_vehicle_bus = false;
 extern uint8_t tesla_mads_screen_button_fingers;
 uint8_t tesla_mads_screen_button_fingers = 0U;
 
+// Runtime Kill Nag. Host sets this through USB 0xF4 bit0, not heartbeat 0xF3.
+static bool tesla_nag_killer_enabled = false;
+static uint8_t tesla_nag_ap_state = 0xFFU;
+static uint8_t tesla_nag_hands_on_require = 0xFFU;
+
+void tesla_set_nag_killer_enabled(bool enabled) {
+  tesla_nag_killer_enabled = enabled;
+}
+
 static uint8_t tesla_get_counter(const CANPacket_t *msg) {
 
   uint8_t cnt = 0;
@@ -99,6 +108,48 @@ static uint32_t tesla_compute_checksum(const CANPacket_t *msg) {
     }
   }
   return chksum;
+}
+
+static bool tesla_nag_inject_hook(const CANPacket_t *msg, CANPacket_t *echo, uint8_t *tx_bus) {
+  const int len = GET_LEN(msg);
+
+  // Legacy and Model 3/Y DBCs use 0x399 and 0x39B respectively.
+  if ((msg->bus == 2U) && ((msg->addr == 0x399U) || (msg->addr == 0x39BU)) && (len == 8)) {
+    tesla_nag_ap_state = msg->data[0] & 0x0FU;
+    tesla_nag_hands_on_require = (msg->data[5] >> 2) & 0x0FU;
+    return false;
+  }
+
+  if (!tesla_nag_killer_enabled || (msg->bus != 0U) || (msg->addr != 0x370U) || (len != 8)) {
+    return false;
+  }
+
+  const bool ap_active = (tesla_nag_ap_state >= 3U) && (tesla_nag_ap_state <= 6U);
+  const uint8_t hands_on_level = (msg->data[4] >> 6) & 0x03U;
+  if (!ap_active || (hands_on_level != 0U) || (tesla_nag_hands_on_require == 1U)) {
+    return false;
+  }
+
+  uint16_t torque_raw;
+  if (tesla_nag_hands_on_require == 2U) {
+    torque_raw = 2170U;  // 1.20 Nm: (1.20 + 20.5) / 0.01
+  } else if ((tesla_nag_hands_on_require == 3U) || (tesla_nag_hands_on_require == 4U)) {
+    torque_raw = 2280U;  // 2.30 Nm: (2.30 + 20.5) / 0.01
+  } else {
+    return false;
+  }
+
+  *echo = *msg;
+  echo->bus = 2U;
+  echo->returned = 0U;
+  echo->rejected = 0U;
+  echo->data[2] = (msg->data[2] & 0xF0U) | ((torque_raw >> 8) & 0x0FU);
+  echo->data[3] = torque_raw & 0xFFU;
+  echo->data[4] = (msg->data[4] & 0x3FU) | 0x40U;
+  echo->data[6] = (msg->data[6] & 0xF0U) | ((msg->data[6] + 1U) & 0x0FU);
+  echo->data[7] = tesla_compute_checksum(echo);
+  *tx_bus = 2U;
+  return true;
 }
 
 static bool tesla_get_quality_flag_valid(const CANPacket_t *msg) {
@@ -367,12 +418,14 @@ static safety_config tesla_init(uint16_t param) {
     {0x488, 0, 4, .check_relay = true, .disable_static_blocking = true},   // DAS_steeringControl
     {0x2b9, 0, 8, .check_relay = false},                                   // DAS_control (for cancel)
     {0x27D, 0, 3, .check_relay = true, .disable_static_blocking = true},   // APS_eacMonitor
+    {0x370, 2, 8, .check_relay = false},                                   // EPAS3S_sysStatus counter+1 echo
   };
 
   static const CanMsg TESLA_M3_Y_LONG_TX_MSGS[] = {
     {0x488, 0, 4, .check_relay = true, .disable_static_blocking = true},  // DAS_steeringControl
     {0x2b9, 0, 8, .check_relay = true, .disable_static_blocking = true},  // DAS_control
     {0x27D, 0, 3, .check_relay = true, .disable_static_blocking = true},  // APS_eacMonitor
+    {0x370, 2, 8, .check_relay = false},                                  // EPAS3S_sysStatus counter+1 echo
   };
 
   const uint16_t TESLA_FLAG_FSD_14 = 2;
@@ -403,6 +456,8 @@ static safety_config tesla_init(uint16_t param) {
   tesla_stock_aeb = false;
   tesla_stock_lkas = false;
   tesla_stock_lkas_prev = false;
+  tesla_nag_ap_state = 0xFFU;
+  tesla_nag_hands_on_require = 0xFFU;
   // we need to assume Autopark/Summon on startup since DI_state is a low freq msg.
   // this is so that we don't fault if starting while these systems are active
   tesla_autopark = true;
@@ -437,6 +492,7 @@ const safety_hooks tesla_hooks = {
   .rx = tesla_rx_hook,
   .tx = tesla_tx_hook,
   .fwd = tesla_fwd_hook,
+  .inject = tesla_nag_inject_hook,
   .get_counter = tesla_get_counter,
   .get_checksum = tesla_get_checksum,
   .compute_checksum = tesla_compute_checksum,
