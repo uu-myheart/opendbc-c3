@@ -25,6 +25,7 @@ class CarState(CarStateBase, CarStateExt):
     self.hands_on_level = 0
     self.das_control = None
     self.das_steering_control = None
+    self.das_body_controls = None
     self.stock_ap_lateral_active = False
     self.autopilot_state = 0
 
@@ -133,6 +134,11 @@ class CarState(CarStateBase, CarStateExt):
     # Messages needed by carcontroller
     self.das_control = copy.copy(cp_ap_party.vl["DAS_control"])
     self.das_steering_control = copy.copy(das_steering_control)
+    cp_body = can_parsers.get("das_body")
+    if cp_body is not None and "DAS_bodyControls" in cp_body.vl:
+      self.das_body_controls = copy.copy(cp_body.vl["DAS_bodyControls"])
+    else:
+      self.das_body_controls = None
 
     CarStateExt.update(self, ret, ret_sp, can_parsers)
 
@@ -140,8 +146,11 @@ class CarState(CarStateBase, CarStateExt):
 
   @staticmethod
   def get_can_parsers(CP, CP_SP):
-    return {
+    parsers = {
       Bus.party: CANParser(DBC[CP.carFingerprint][Bus.party], [], CANBUS.party),
       Bus.ap_party: CANParser(DBC[CP.carFingerprint][Bus.party], [], CANBUS.autopilot_party),
       **CarStateExt.get_parser(CP, CP_SP),
     }
+    # Model Y Vehicle Bus (PIN9/10) layout for DAS_bodyControls only.
+    parsers["das_body"] = CANParser("tesla_modely_das_bodycontrols", [("DAS_bodyControls", 10)], CANBUS.vehicle)
+    return parsers

@@ -4,10 +4,15 @@ from opendbc.car import Bus
 from opendbc.car.lateral import apply_steer_angle_limits_vm
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.tesla.teslacan import TeslaCAN
-from opendbc.car.tesla.values import CarControllerParams
+from opendbc.car.tesla.values import CANBUS, CarControllerParams
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.sunnypilot.car.tesla.coop_steering import CoopSteeringCarController
 from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
+
+try:
+  from openpilot.common.params import Params
+except ImportError:
+  Params = None
 
 
 def get_safety_CP():
@@ -24,8 +29,11 @@ class CarController(CarControllerBase):
     self.apply_angle_mixed = 0
     self.coop_steer = CoopSteeringCarController()
     self.fsd_bridge_active = False
+    self.das_body_controls_counter_last = None
     self.packer = CANPacker(dbc_names[Bus.party])
-    self.tesla_can = TeslaCAN(CP, self.packer)
+    vehicle_packer = CANPacker("tesla_modely_das_bodycontrols")
+    self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
+    self._params = Params() if Params is not None else None
 
     # Vehicle model used for lateral limiting
     self.VM = VehicleModel(get_safety_CP())
@@ -33,6 +41,17 @@ class CarController(CarControllerBase):
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
     can_sends = []
+
+    cancel_enabled = bool(self._params.get_bool("CancelFsdAutoTurnSignal")) if self._params is not None else False
+    das_body = getattr(CS, "das_body_controls", None)
+    if cancel_enabled and getattr(CS, "autopilot_state", 0) == 6 and das_body is not None:
+      turn_request = int(das_body["DAS_turnIndicatorRequest"])
+      body_counter = int(das_body["DAS_bodyControlsCounter"])
+      if turn_request in (1, 2) and body_counter != self.das_body_controls_counter_last:
+        self.das_body_controls_counter_last = body_counter
+        can_sends.append(self.tesla_can.create_cancel_turn_indicator_request(das_body, CANBUS.vehicle))
+    else:
+      self.das_body_controls_counter_last = None
 
     # Tesla EPS enforces disabling steering on heavy lateral override force.
     # When enabling in a tight curve, we wait until user reduces steering force to start steering.

@@ -11,9 +11,13 @@ def get_steer_ctrl_type(flags: int, ctrl_type: int) -> int:
 
 
 class TeslaCAN:
-  def __init__(self, CP, packer):
+  def __init__(self, CP, packer, vehicle_packer=None):
     self.CP = CP
     self.packer = packer
+    if vehicle_packer is None:
+      from opendbc.can.packer import CANPacker
+      vehicle_packer = CANPacker("tesla_modely_das_bodycontrols")
+    self.vehicle_packer = vehicle_packer
 
   def create_steering_control(self, angle, enabled, control_type=None, haptic_request=0):
     # On FSD 14+, ANGLE_CONTROL behavior changed to allow user winddown while actuating.
@@ -52,6 +56,19 @@ class TeslaCAN:
     }
 
     return self.packer.make_can_msg("APS_eacMonitor", CANBUS.party, values)
+
+  def create_cancel_turn_indicator_request(self, stock_body_controls, bus=CANBUS.vehicle):
+    values = dict(stock_body_controls)
+    values.pop("DAS_bodyControlsChecksum", None)
+    values["DAS_turnIndicatorRequest"] = 3  # CANCEL
+    values["DAS_bodyControlsCounter"] = (int(values["DAS_bodyControlsCounter"]) + 1) % 16
+    addr, dat, out_bus = self.vehicle_packer.make_can_msg("DAS_bodyControls", bus, values)
+    dat = bytearray(dat)
+    if len(dat) >= 8:
+      class _Sig:
+        start_bit = 56
+      dat[7] = tesla_checksum(addr, _Sig(), dat)
+    return addr, bytes(dat), out_bus
 
 
 def tesla_checksum(address: int, sig, d: bytearray) -> int:

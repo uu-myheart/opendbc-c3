@@ -21,6 +21,7 @@ MSG_APS_eacMonitor = 0x27d
 MSG_DAS_Control = 0x2b9
 MSG_EPAS_Sys_Status = 0x370
 MSG_DAS_Status = 0x39B
+MSG_DAS_Body_Controls = 0x3E9
 
 
 def round_angle(apply_angle, can_offset=0):
@@ -36,7 +37,7 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
   RELAY_MALFUNCTION_ADDRS = {0: (MSG_DAS_steeringControl, MSG_APS_eacMonitor)}
   FWD_BLACKLISTED_ADDRS = {2: [MSG_DAS_steeringControl, MSG_APS_eacMonitor]}
   TX_MSGS = [[MSG_DAS_steeringControl, 0], [MSG_APS_eacMonitor, 0], [MSG_DAS_Control, 0],
-             [MSG_EPAS_Sys_Status, 2]]
+             [MSG_EPAS_Sys_Status, 2], [MSG_DAS_Body_Controls, 1]]
 
   STANDSTILL_THRESHOLD = 0.1
   GAS_PRESSED_THRESHOLD = 3

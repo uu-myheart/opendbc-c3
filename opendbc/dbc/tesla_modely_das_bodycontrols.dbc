@@ -1,0 +1,38 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: VEH
+
+BO_ 1001 DAS_bodyControls: 8 VEH
+ SG_ DAS_headlightRequest : 0|2@1+ (1,0) [0|3] "" VEH
+ SG_ DAS_hazardLightRequest : 2|2@1+ (1,0) [0|3] "" VEH
+ SG_ DAS_wiperSpeed : 4|4@1+ (1,0) [0|15] "" VEH
+ SG_ DAS_turnIndicatorRequest : 8|3@1+ (1,0) [0|7] "" VEH
+ SG_ DAS_highLowBeamDecision : 11|2@1+ (1,0) [0|3] "" VEH
+ SG_ DAS_heaterRequest : 13|2@1+ (1,0) [0|3] "" VEH
+ SG_ DAS_highLowBeamOffReason : 15|3@1+ (1,0) [0|7] "" VEH
+ SG_ DAS_forwardCamHeaterDutyCycle : 18|4@1+ (0.06666666666666667,0) [0|1] "" VEH
+ SG_ DAS_dynamicBrakeLightRequest : 22|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_radarHeaterRequest : 23|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_ahlbOverride : 24|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_mirrorFoldRequest : 25|2@1+ (1,0) [0|3] "" VEH
+ SG_ DAS_wiperWashRequest : 27|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_ulcConfirmationRequestActive : 28|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_overrideWiperSetting : 29|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_autoWiperState : 30|3@1+ (1,0) [0|7] "" VEH
+ SG_ DAS_turnIndicatorRequestReason : 33|5@1+ (1,0) [0|31] "" VEH
+ SG_ DAS_forwardRadarPowerRequest : 38|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_driverDomeLightRequest : 39|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_drivePowerStateRequest : 43|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_enableIcrDataCollection : 44|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_rPillarCamHeaterDutyCycle : 45|4@1+ (0.06666666666666667,0) [0|1] "" VEH
+ SG_ DAS_adaptiveHighBeamIsFaulted : 49|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_restrictDoorReleaseLeft : 50|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_restrictDoorReleaseRight : 51|1@1+ (1,0) [0|1] "" VEH
+ SG_ DAS_bodyControlsCounter : 52|4@1+ (1,0) [0|15] "" VEH
+ SG_ DAS_bodyControlsChecksum : 56|8@1+ (1,0) [0|255] "" VEH
+
+VAL_ 1001 DAS_turnIndicatorRequest 4 "DAS_TURN_INDICATOR_DEFER" 3 "DAS_TURN_INDICATOR_CANCEL" 2 "DAS_TURN_INDICATOR_RIGHT" 1 "DAS_TURN_INDICATOR_LEFT" 0 "DAS_TURN_INDICATOR_NONE";
