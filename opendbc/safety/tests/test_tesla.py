@@ -378,17 +378,6 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     self._rx_long_control_stack(3)
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
 
-  def test_stock_replay_tx_after_controls_disallowed(self):
-    self._rx(self._pcm_status_msg(False, 0))
-    self.safety.set_controls_allowed(False)
-    angle = 5.0
-    angle_ctrl = self.steer_control_types["ANGLE_CONTROL"]
-    self.assertTrue(self._rx(self._angle_cmd_msg(angle, angle_ctrl, bus=2)))
-    self.assertTrue(self._tx(self._angle_cmd_msg(angle, angle_ctrl, bus=0)))
-    self.assertFalse(self._tx(self._angle_cmd_msg(angle + 5.0, angle_ctrl, bus=0)))
-    self.assertTrue(self._rx(self._angle_cmd_msg(0.0, self.steer_control_types["NONE"], bus=2)))
-    self.assertFalse(self._tx(self._angle_cmd_msg(0.0, angle_ctrl, bus=0)))
-
   def test_steering_control_type(self):
     # Only angle control is allowed (no LANE_KEEP_ASSIST or EMERGENCY_LANE_KEEP)
     self.safety.set_controls_allowed(True)

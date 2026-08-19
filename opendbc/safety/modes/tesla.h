@@ -26,8 +26,6 @@ static bool tesla_stock_aeb = false;
 static bool tesla_stock_lkas = false;
 static bool tesla_stock_lkas_prev = false;
 
-static uint8_t tesla_stock_steer_type = 0;
-static int tesla_stock_steer_angle = 0;
 static uint8_t tesla_long_control_stack = 0;
 
 // Only Summon is currently supported due to Autopark not setting Autopark state properly
@@ -290,8 +288,6 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
     // DAS_steeringControl
     if (msg->addr == 0x488U) {
       int steering_control_type = msg->data[2] >> 6;
-      tesla_stock_steer_type = (uint8_t)steering_control_type;
-      tesla_stock_steer_angle = (((msg->data[0] & 0x7FU) << 8) | msg->data[1]) - 16384;
       bool tesla_stock_lkas_now = steering_control_type == tesla_get_steer_ctrl_type(2);  // "LANE_KEEP_ASSIST"
 
       // Only consider rising edges while controls are not allowed
@@ -351,22 +347,15 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     bool steer_control_enabled = (steer_control_type == angle_ctrl_type) ||  // ANGLE_CONTROL
                                  (steer_control_type == lkas_ctrl_type);     // LANE_KEEP_ASSIST
 
-    const int stock_replay_angle_tol = 20;
-    const bool stock_replay = (tesla_stock_steer_type != 0U) &&
-                              (steer_control_type == (int)tesla_stock_steer_type) &&
-                              (SAFETY_ABS(desired_angle - tesla_stock_steer_angle) <= stock_replay_angle_tol);
+    if (steer_angle_cmd_checks_vm(desired_angle, steer_control_enabled, TESLA_STEERING_LIMITS, TESLA_STEERING_PARAMS)) {
+      violation = true;
+    }
 
-    if (!stock_replay) {
-      if (steer_angle_cmd_checks_vm(desired_angle, steer_control_enabled, TESLA_STEERING_LIMITS, TESLA_STEERING_PARAMS)) {
-        violation = true;
-      }
-
-      bool valid_steer_control_type = (steer_control_type == 0) ||                // NONE
-                                      (steer_control_type == angle_ctrl_type) ||  // ANGLE_CONTROL
-                                      (steer_control_type == lkas_ctrl_type);     // LANE_KEEP_ASSIST
-      if (!valid_steer_control_type) {
-        violation = true;
-      }
+    bool valid_steer_control_type = (steer_control_type == 0) ||                // NONE
+                                    (steer_control_type == angle_ctrl_type) ||  // ANGLE_CONTROL
+                                    (steer_control_type == lkas_ctrl_type);     // LANE_KEEP_ASSIST
+    if (!valid_steer_control_type) {
+      violation = true;
     }
 
   }
@@ -516,8 +505,6 @@ static safety_config tesla_init(uint16_t param) {
   tesla_stock_aeb = false;
   tesla_stock_lkas = false;
   tesla_stock_lkas_prev = false;
-  tesla_stock_steer_type = 0;
-  tesla_stock_steer_angle = 0;
   tesla_long_control_stack = 0;
   tesla_nag_ap_state = 0xFFU;
   tesla_nag_hands_on_require = 0xFFU;
