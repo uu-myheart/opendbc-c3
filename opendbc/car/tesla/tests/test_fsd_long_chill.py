@@ -136,12 +136,12 @@ class TestFsdLongChill(unittest.TestCase):
     expected = cc.tesla_can.create_longitudinal_command(4, 0.0, 0, CS.out.vEgo, False)
     self.assertEqual(actual, expected)
 
-  def test_bridges_while_cruise_disabled(self):
+  def test_209_passes_through_while_cruise_disabled(self):
     for bridge_long in (False, True):
       cc = self.controller(bridge_long)
       CS = make_cs(cruise_enabled=False)
       _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
-      self.assertEqual(self._long_addrs(sends), [0x209, 0x2B9])
+      self.assertEqual(self._long_addrs(sends), [0x2B9])
 
   def test_skips_209_when_not_stack3(self):
     cc = self.controller(True)

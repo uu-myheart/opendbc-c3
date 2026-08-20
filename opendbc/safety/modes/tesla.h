@@ -427,7 +427,7 @@ static bool tesla_fwd_hook(int bus_num, int addr) {
         block_msg = true;
       }
       if ((addr == 0x209) && (tesla_long_control_stack == 3U) && !tesla_stock_aeb) {
-        block_msg = true;
+        block_msg = controls_allowed;
       }
     }
   }

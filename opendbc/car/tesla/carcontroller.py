@@ -121,10 +121,10 @@ class CarController(CarControllerBase):
     autopark = getattr(CS, "autopark", False)
     cap = self._get_fsd_long_chill_accel_max(CS.out.vEgo)
 
-    # Stack 3 DAS_longControl is always replaced with the processed stock frame,
-    # independent of the 0x2B9 longitudinal source selection.
+    # While cruise is active, stack 3 DAS_longControl is replaced with the
+    # processed stock frame, independent of the 0x2B9 source selection.
     das_long = getattr(CS, "das_long_control", None)
-    if not autopark and not stock_aeb and das_long is not None:
+    if CS.out.cruiseState.enabled and not autopark and not stock_aeb and das_long is not None:
       long_stack = int(das_long["DAS_longControlStack"])
       long_counter = int(das_long["DAS_longControlCounter"])
       if long_stack == 3 and long_counter != self.das_long_control_counter_last:

@@ -384,7 +384,8 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
         self._rx_long_control_stack(2)
         self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
         self._rx_long_control_stack(3)
-        self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+        expected_bus = -1 if controls_allowed else 0
+        self.assertEqual(expected_bus, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
 
   def test_209_tx_independent_of_bridge_long(self):
     self.safety.set_controls_allowed(True)
