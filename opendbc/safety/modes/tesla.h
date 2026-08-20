@@ -361,7 +361,8 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
 
   // DAS_control: longitudinal control message
   if (msg->addr == 0x2b9U) {
-    if (!tesla_alpha_long_enabled) {
+    const bool bridge_stock_long = tesla_fsd_long_chill && !tesla_alpha_long_enabled;
+    if (!(tesla_alpha_long_enabled || (bridge_stock_long && controls_allowed))) {
       violation = true;
     }
 
@@ -387,6 +388,11 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
   }
 
   if (msg->addr == 0x209U) {
+    const bool bridge_stock_long = tesla_fsd_long_chill && !tesla_alpha_long_enabled;
+    if (!(bridge_stock_long && controls_allowed)) {
+      violation = true;
+    }
+
     const uint8_t long_control_stack = msg->data[7] >> 5;
     uint8_t checksum = (uint8_t)((msg->addr & 0xFFU) + ((msg->addr >> 8) & 0xFFU));
     for (int i = 1; i < 8; i++) {
@@ -415,6 +421,18 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
   return tx;
 }
 
+// Longitudinal mode matrix (normal state; AEB/AutoPark always forward with no replacement TX):
+//
+// +-----------+------------+----------------------+----------------------+----------------------+----------------------+----------------------+----------------------+
+// | AlphaLong | BridgeLong | 2B9 FWD (inactive)   | 2B9 FWD (active)     | 209 FWD (inactive)   | 209 FWD (active)     | SP TX (inactive)     | SP TX (active)       |
+// +-----------+------------+----------------------+----------------------+----------------------+----------------------+----------------------+----------------------+
+// | OFF       | OFF        | forward              | forward              | forward              | forward              | none                 | none                 |
+// | OFF       | ON         | forward              | block -> bridge      | forward              | block -> bridge      | none                 | bridge 2B9 + 209     |
+// | ON        | OFF        | block                | block                | forward              | forward              | own 2B9 (zero accel) | own 2B9              |
+// | ON        | ON         | block                | block                | forward              | forward              | own 2B9 (zero accel) | own 2B9              |
+// +-----------+------------+----------------------+----------------------+----------------------+----------------------+----------------------+----------------------+
+// Notes: "209" here means stack 3 only; non-stack-3 209 always forwards. Bridged 2B9/209 retain their
+// independent dynamic-accel-max processing. When AlphaLong is ON, BridgeLong has no longitudinal effect.
 static bool tesla_fwd_hook(int bus_num, int addr) {
   bool block_msg = false;
 
@@ -432,11 +450,12 @@ static bool tesla_fwd_hook(int bus_num, int addr) {
         block_msg = true;
       }
 
+      const bool bridge_stock_long = tesla_fsd_long_chill && !tesla_alpha_long_enabled;
       if ((addr == 0x2b9) && !tesla_stock_aeb) {
-        block_msg = tesla_alpha_long_enabled;
+        block_msg = tesla_alpha_long_enabled || (bridge_stock_long && controls_allowed);
       }
       if ((addr == 0x209) && (tesla_long_control_stack == 3U) && !tesla_stock_aeb) {
-        block_msg = controls_allowed;
+        block_msg = bridge_stock_long && controls_allowed;
       }
     }
   }

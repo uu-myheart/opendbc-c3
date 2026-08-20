@@ -106,26 +106,27 @@ class TestFsdLongChill(unittest.TestCase):
     return next(s for s in sends if s[0] == addr)
 
   def test_bridge_caps_2b9_and_209(self):
-    cc = self.controller(True)
+    cc = self.controller(True, alpha_long=False)
     CS = make_cs(acc_max=2.4, accel_fwd=2.4, v_ego=0.0)
     _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
     self.assertEqual(self._long_addrs(sends), [0x209, 0x2B9])
 
-  def test_switch_off_uses_own_2b9_and_still_bridges_209(self):
-    cc = self.controller(False)
-    CS = make_cs(counter=3)
-    _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
-    self.assertEqual(self._long_addrs(sends), [0x209, 0x2B9])
+  def test_alpha_long_uses_own_2b9_and_ignores_bridge_long(self):
+    for bridge_long in (False, True):
+      cc = self.controller(bridge_long, alpha_long=True)
+      CS = make_cs(counter=3)
+      _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+      self.assertEqual(self._long_addrs(sends), [0x2B9])
 
-    # Stock counter is 3, while the first independent sunnypilot counter is 0.
-    _addr, dat, _bus = self._msg(sends, 0x2B9)
-    self.assertEqual(dat[6] >> 5, 0)
+      # Stock counter is 3, while the first independent sunnypilot counter is 0.
+      _addr, dat, _bus = self._msg(sends, 0x2B9)
+      self.assertEqual(dat[6] >> 5, 0)
 
-  def test_alpha_long_off_sends_no_2b9(self):
+  def test_stock_passthrough_sends_no_longitudinal_messages(self):
     cc = self.controller(False, alpha_long=False)
     CS = make_cs()
     _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
-    self.assertEqual(self._long_addrs(sends), [0x209])
+    self.assertEqual(self._long_addrs(sends), [])
 
   def test_own_2b9_counter_runs_at_25_hz(self):
     cc = self.controller(False)
@@ -146,21 +147,26 @@ class TestFsdLongChill(unittest.TestCase):
     expected = cc.tesla_can.create_longitudinal_command(4, 0.0, 0, CS.out.vEgo, False)
     self.assertEqual(actual, expected)
 
-  def test_209_passes_through_while_cruise_disabled(self):
+  def test_cruise_disabled_mode_outputs(self):
+    CS = make_cs(cruise_enabled=False)
+
+    cc = self.controller(True, alpha_long=False)
+    _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+    self.assertEqual(self._long_addrs(sends), [])
+
     for bridge_long in (False, True):
-      cc = self.controller(bridge_long)
-      CS = make_cs(cruise_enabled=False)
+      cc = self.controller(bridge_long, alpha_long=True)
       _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
       self.assertEqual(self._long_addrs(sends), [0x2B9])
 
   def test_skips_209_when_not_stack3(self):
-    cc = self.controller(True)
+    cc = self.controller(True, alpha_long=False)
     CS = make_cs(long_stack=2)
     _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
     self.assertEqual(self._long_addrs(sends), [0x2B9])
 
   def test_does_not_repeat_stock_counters(self):
-    cc = self.controller(True)
+    cc = self.controller(True, alpha_long=False)
     CS = make_cs()
     _actuators, first_sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
     _actuators, second_sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)

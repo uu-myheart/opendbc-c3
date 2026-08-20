@@ -376,21 +376,26 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
 
   def test_longitudinal_replacement_fwd(self):
     self._rx(self._pcm_status_msg(False, 0))
-    for bridge_long in (False, True):
-      self.safety.tesla_set_fsd_long_chill(bridge_long)
-      for controls_allowed in (False, True):
-        self.safety.set_controls_allowed(controls_allowed)
-        self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+    for alpha_long in (False, True):
+      self.safety.tesla_set_alpha_long_enabled(alpha_long)
+      for bridge_long in (False, True):
+        self.safety.tesla_set_fsd_long_chill(bridge_long)
+        for controls_allowed in (False, True):
+          self.safety.set_controls_allowed(controls_allowed)
+          bridge_active = bridge_long and not alpha_long and controls_allowed
+          self.assertEqual(-1 if alpha_long or bridge_active else 0,
+                           self.safety.safety_fwd_hook(2, MSG_DAS_Control))
 
-        self._rx_long_control_stack(2)
-        self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
-        self._rx_long_control_stack(3)
-        expected_bus = -1 if controls_allowed else 0
-        self.assertEqual(expected_bus, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+          self._rx_long_control_stack(2)
+          self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+          self._rx_long_control_stack(3)
+          self.assertEqual(-1 if bridge_active else 0,
+                           self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
 
   def test_alpha_long_runtime_gate_for_2b9(self):
     self._rx(self._pcm_status_msg(False, 0))
     self.safety.set_controls_allowed(True)
+    self.safety.tesla_set_fsd_long_chill(False)
 
     self.safety.tesla_set_alpha_long_enabled(False)
     self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
@@ -400,18 +405,20 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
     self.assertTrue(self._tx(self._long_control_msg(0)))
 
-  def test_209_tx_independent_of_bridge_long(self):
-    self.safety.set_controls_allowed(True)
-    for bridge_long in (False, True):
-      self.safety.tesla_set_fsd_long_chill(bridge_long)
-      self.assertTrue(self._tx(self._long_control_209_msg(accel=1.0, stack=3)))
-      self.assertFalse(self._tx(self._long_control_209_msg(accel=1.0, stack=2)))
-
-    self.safety.set_controls_allowed(False)
-    self.assertTrue(self._tx(self._long_control_209_msg(accel=0.0, stack=3)))
-    self.assertFalse(self._tx(self._long_control_209_msg(accel=1.0, stack=3)))
+  def test_209_tx_only_in_active_stock_bridge_mode(self):
+    for alpha_long in (False, True):
+      self.safety.tesla_set_alpha_long_enabled(alpha_long)
+      for bridge_long in (False, True):
+        self.safety.tesla_set_fsd_long_chill(bridge_long)
+        for controls_allowed in (False, True):
+          self.safety.set_controls_allowed(controls_allowed)
+          expected = bridge_long and not alpha_long and controls_allowed
+          self.assertEqual(expected, self._tx(self._long_control_209_msg(accel=1.0, stack=3)))
+          self.assertFalse(self._tx(self._long_control_209_msg(accel=1.0, stack=2)))
 
   def test_209_tx_blocked_during_stock_aeb(self):
+    self.safety.tesla_set_alpha_long_enabled(False)
+    self.safety.tesla_set_fsd_long_chill(True)
     self.safety.set_controls_allowed(True)
     self.assertTrue(self._tx(self._long_control_209_msg(accel=1.0, stack=3)))
     self.assertTrue(self._rx(self._long_control_msg(10, aeb_event=1, bus=2)))

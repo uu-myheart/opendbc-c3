@@ -124,12 +124,15 @@ class CarController(CarControllerBase):
 
     stock_aeb = CS.out.stockAeb
     autopark = getattr(CS, "autopark", False)
+    alpha_long = self._alpha_long_on()
+    bridge_long = self._bridge_long_on()
+    bridge_stock_long = bridge_long and not alpha_long
     cap = self._get_fsd_long_chill_accel_max(CS.out.vEgo)
 
-    # While cruise is active, stack 3 DAS_longControl is replaced with the
-    # processed stock frame, independent of the 0x2B9 source selection.
+    # Bridge Long processes stock stack 3 DAS_longControl only while stock
+    # longitudinal is selected and cruise is active.
     das_long = getattr(CS, "das_long_control", None)
-    if CS.out.cruiseState.enabled and not autopark and not stock_aeb and das_long is not None:
+    if bridge_stock_long and CS.out.cruiseState.enabled and not autopark and not stock_aeb and das_long is not None:
       long_stack = int(das_long["DAS_longControlStack"])
       long_counter = int(das_long["DAS_longControlCounter"])
       if long_stack == 3 and long_counter != self.das_long_control_counter_last:
@@ -140,11 +143,17 @@ class CarController(CarControllerBase):
     else:
       self.das_long_control_counter_last = None
 
-    # Alpha Long is the runtime master gate for 0x2B9 replacement. Bridge Long
-    # selects the source while enabled: stock bridge or sunnypilot at 25 Hz.
-    if not self._alpha_long_on():
+    # Alpha Long always wins and sends sunnypilot 0x2B9. Otherwise Bridge Long
+    # processes stock 0x2B9 only while cruise is active. With both off, stock
+    # longitudinal passes through untouched and sunnypilot sends nothing.
+    if alpha_long:
       self.das_control_counter_last = None
-    elif self._bridge_long_on():
+      if not autopark and not stock_aeb and self.frame % 4 == 0:
+        state = 13 if CC.cruiseControl.cancel else 4  # 4=ACC_ON, 13=ACC_CANCEL_GENERIC_SILENT
+        accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX)) if CC.longActive else 0.0
+        cntr = (self.frame // 4) % 8
+        can_sends.append(self.tesla_can.create_longitudinal_command(state, accel, cntr, CS.out.vEgo, CC.longActive))
+    elif bridge_stock_long and CS.out.cruiseState.enabled:
       if not autopark and not stock_aeb:
         stock_counter = int(CS.das_control["DAS_controlCounter"])
         if stock_counter != self.das_control_counter_last:
@@ -154,11 +163,6 @@ class CarController(CarControllerBase):
         self.das_control_counter_last = None
     else:
       self.das_control_counter_last = None
-      if not autopark and not stock_aeb and self.frame % 4 == 0:
-        state = 13 if CC.cruiseControl.cancel else 4  # 4=ACC_ON, 13=ACC_CANCEL_GENERIC_SILENT
-        accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX)) if CC.longActive else 0.0
-        cntr = (self.frame // 4) % 8
-        can_sends.append(self.tesla_can.create_longitudinal_command(state, accel, cntr, CS.out.vEgo, CC.longActive))
 
     # TODO: HUD control
     new_actuators = actuators.as_builder()
