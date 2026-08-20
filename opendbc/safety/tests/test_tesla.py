@@ -85,6 +85,7 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, self.SAFETY_PARAM)
     self.safety.init_tests()
     self.safety.tesla_set_nag_killer_enabled(True)
+    self.safety.tesla_set_alpha_long_enabled(True)
 
   def _angle_cmd_msg(self, angle: float, state: bool | int, increment_timer: bool = True, bus: int = 0):
     # If FSD 14, translate steer control type to new flipped definition
@@ -386,6 +387,18 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
         self._rx_long_control_stack(3)
         expected_bus = -1 if controls_allowed else 0
         self.assertEqual(expected_bus, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+
+  def test_alpha_long_runtime_gate_for_2b9(self):
+    self._rx(self._pcm_status_msg(False, 0))
+    self.safety.set_controls_allowed(True)
+
+    self.safety.tesla_set_alpha_long_enabled(False)
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+    self.assertFalse(self._tx(self._long_control_msg(0)))
+
+    self.safety.tesla_set_alpha_long_enabled(True)
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+    self.assertTrue(self._tx(self._long_control_msg(0)))
 
   def test_209_tx_independent_of_bridge_long(self):
     self.safety.set_controls_allowed(True)

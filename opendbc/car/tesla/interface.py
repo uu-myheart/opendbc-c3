@@ -36,9 +36,9 @@ class CarInterface(CarInterfaceBase):
     # - Radar CAN lines must be tapped and connected to CAN bus 1 (normally not used for tesla vehicles)
     ret.radarUnavailable = RADAR_START_ADDR not in fingerprint[1] or Bus.radar not in DBC[candidate]
 
-    # Tesla longitudinal is always prepared; TeslaFsdLongChill selects whether
-    # 0x2B9 comes from the processed stock bridge or sunnypilot longitudinal.
-    ret.alphaLongitudinalAvailable = False
+    # Tesla longitudinal is always prepared for runtime switching. Alpha Long
+    # gates 0x2B9 replacement; TeslaFsdLongChill selects the replacement source.
+    ret.alphaLongitudinalAvailable = True
     ret.openpilotLongitudinalControl = True
 
     fsd_14 = any(fw.ecu == Ecu.eps and fw.fwVersion in FSD_14_FW.get(candidate, []) for fw in car_fw)

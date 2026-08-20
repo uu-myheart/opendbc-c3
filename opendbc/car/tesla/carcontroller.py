@@ -60,6 +60,11 @@ class CarController(CarControllerBase):
       return bool(self._params.get_bool("TeslaFsdLongChill"))
     return bool(self.CP_SP.flags & TeslaFlagsSP.FSD_LONG_CHILL)
 
+  def _alpha_long_on(self):
+    if self._params is not None:
+      return bool(self._params.get_bool("AlphaLongitudinalEnabled"))
+    return bool(self.CP.openpilotLongitudinalControl)
+
   def _get_fsd_long_chill_accel_max(self, v_ego):
     speed_kph = v_ego * 3.6
     accel_max = np.interp(
@@ -135,9 +140,11 @@ class CarController(CarControllerBase):
     else:
       self.das_long_control_counter_last = None
 
-    # Bridge Long selects the independent 0x2B9 source. Stock bridge frames keep
-    # the stock cadence/counter; sunnypilot longitudinal uses its own 25 Hz counter.
-    if self._bridge_long_on():
+    # Alpha Long is the runtime master gate for 0x2B9 replacement. Bridge Long
+    # selects the source while enabled: stock bridge or sunnypilot at 25 Hz.
+    if not self._alpha_long_on():
+      self.das_control_counter_last = None
+    elif self._bridge_long_on():
       if not autopark and not stock_aeb:
         stock_counter = int(CS.das_control["DAS_controlCounter"])
         if stock_counter != self.das_control_counter_last:

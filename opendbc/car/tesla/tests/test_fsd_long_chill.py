@@ -75,7 +75,7 @@ class TestFsdLongChill(unittest.TestCase):
     self.CP = CarInterface.get_non_essential_params("TESLA_MODEL_Y")
     self.dbc_names = {Bus.party: DBC[self.CP.carFingerprint][Bus.party]}
 
-  def controller(self, long_chill=True):
+  def controller(self, long_chill=True, alpha_long=True):
     CP_SP = structs.CarParamsSP()
     if long_chill:
       CP_SP.flags |= int(TeslaFlagsSP.FSD_LONG_CHILL)
@@ -86,12 +86,16 @@ class TestFsdLongChill(unittest.TestCase):
     CP_SP.flags |= 0 << 22
     CP_SP.flags |= 9 << 27
     cc = CarController(self.dbc_names, self.CP, CP_SP)
-    cc._params = None
+    values = {
+      "AlphaLongitudinalEnabled": alpha_long,
+      "TeslaFsdLongChill": long_chill,
+    }
+    cc._params = SimpleNamespace(get_bool=lambda key: values.get(key, False))
     return cc
 
   def test_tesla_longitudinal_is_always_prepared(self):
     self.assertTrue(self.CP.openpilotLongitudinalControl)
-    self.assertFalse(self.CP.alphaLongitudinalAvailable)
+    self.assertTrue(self.CP.alphaLongitudinalAvailable)
 
   @staticmethod
   def _long_addrs(sends):
@@ -116,6 +120,12 @@ class TestFsdLongChill(unittest.TestCase):
     # Stock counter is 3, while the first independent sunnypilot counter is 0.
     _addr, dat, _bus = self._msg(sends, 0x2B9)
     self.assertEqual(dat[6] >> 5, 0)
+
+  def test_alpha_long_off_sends_no_2b9(self):
+    cc = self.controller(False, alpha_long=False)
+    CS = make_cs()
+    _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+    self.assertEqual(self._long_addrs(sends), [0x209])
 
   def test_own_2b9_counter_runs_at_25_hz(self):
     cc = self.controller(False)

@@ -39,9 +39,10 @@ bool tesla_has_vehicle_bus = false;
 extern uint8_t tesla_mads_screen_button_fingers;
 uint8_t tesla_mads_screen_button_fingers = 0U;
 
-// Runtime flags via USB 0xF4: bit0 = Kill Nag, bit1 = bridge long.
+// Runtime flags via USB 0xF4: bit0 = Kill Nag, bit1 = Bridge Long, bit2 = Alpha Long.
 static bool tesla_nag_killer_enabled = false;
 static bool tesla_fsd_long_chill = false;
+static bool tesla_alpha_long_enabled = false;
 static uint8_t tesla_nag_ap_state = 0xFFU;
 static uint8_t tesla_nag_hands_on_require = 0xFFU;
 
@@ -51,6 +52,10 @@ void tesla_set_nag_killer_enabled(bool enabled) {
 
 void tesla_set_fsd_long_chill(bool enabled) {
   tesla_fsd_long_chill = enabled;
+}
+
+void tesla_set_alpha_long_enabled(bool enabled) {
+  tesla_alpha_long_enabled = enabled;
 }
 
 static uint8_t tesla_get_counter(const CANPacket_t *msg) {
@@ -356,6 +361,10 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
 
   // DAS_control: longitudinal control message
   if (msg->addr == 0x2b9U) {
+    if (!tesla_alpha_long_enabled) {
+      violation = true;
+    }
+
     // No AEB events may be sent by openpilot
     int aeb_event = msg->data[2] & 0x03U;
     if (aeb_event != 0) {
@@ -424,7 +433,7 @@ static bool tesla_fwd_hook(int bus_num, int addr) {
       }
 
       if ((addr == 0x2b9) && !tesla_stock_aeb) {
-        block_msg = true;
+        block_msg = tesla_alpha_long_enabled;
       }
       if ((addr == 0x209) && (tesla_long_control_stack == 3U) && !tesla_stock_aeb) {
         block_msg = controls_allowed;
