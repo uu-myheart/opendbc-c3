@@ -150,7 +150,10 @@ class CarController(CarControllerBase):
       self.das_control_counter_last = None
       if not autopark and not stock_aeb and self.frame % 4 == 0:
         state = 13 if CC.cruiseControl.cancel else 4  # 4=ACC_ON, 13=ACC_CANCEL_GENERIC_SILENT
-        accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX)) if CC.longActive else 0.0
+        # Apply the same speed-dependent acceleration ceiling to sunnypilot's
+        # own 0x2B9 output in both normal and experimental longitudinal modes.
+        accel_max = min(CarControllerParams.ACCEL_MAX, cap)
+        accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, accel_max)) if CC.longActive else 0.0
         cntr = (self.frame // 4) % 8
         can_sends.append(self.tesla_can.create_longitudinal_command(state, accel, cntr, CS.out.vEgo, CC.longActive))
     elif bridge_stock_long and CS.out.cruiseState.enabled:

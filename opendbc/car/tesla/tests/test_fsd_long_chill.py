@@ -139,6 +139,19 @@ class TestFsdLongChill(unittest.TestCase):
           counters.append(dat[6] >> 5)
     self.assertEqual(counters, [0, 1])
 
+  def test_own_2b9_uses_dynamic_accel_cap(self):
+    # The dynamic ceiling applies to Comma 0x2B9 regardless of BridgeLong,
+    # including normal and experimental longitudinal planner output.
+    for bridge_long in (False, True):
+      cc = self.controller(bridge_long, alpha_long=True)
+      CS = make_cs(v_ego=0.0)
+      _actuators, sends = cc.update(make_cc(accel=2.4, long_active=True), SimpleNamespace(), CS, 0)
+
+      cap = cc._get_fsd_long_chill_accel_max(CS.out.vEgo)
+      actual = self._msg(sends, 0x2B9)
+      expected = cc.tesla_can.create_longitudinal_command(4, cap, 0, CS.out.vEgo, True)
+      self.assertEqual(actual, expected)
+
   def test_own_2b9_is_inactive_when_longitudinal_inactive(self):
     cc = self.controller(False)
     CS = make_cs()
