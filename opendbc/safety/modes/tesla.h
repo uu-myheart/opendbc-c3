@@ -17,7 +17,6 @@
 #define TESLA_VEHICLE_BUS_ADDR_CHECK \
   {.msg = {{0x3DF, 1, 8, 2U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},    /* UI_status2 */ \
 
-static bool tesla_longitudinal = false;
 static bool tesla_fsd_14 = false;
 static bool tesla_stock_aeb = false;
 
@@ -317,11 +316,6 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     .wheelbase = 2.89,
   };
 
-  const LongitudinalLimits TESLA_LONG_LIMITS = {
-    .max_accel = 425,       // 2 m/s^2
-    .min_accel = 288,       // -3.48 m/s^2
-    .inactive_accel = 375,  // 0. m/s^2
-  };
   const LongitudinalLimits TESLA_FSD_LONG_CHILL_LIMITS = {
     .max_accel = 450,       // 3 m/s^2
     .min_accel = 250,       // -5.0 m/s^2
@@ -375,26 +369,12 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
 
     int raw_accel_max = ((msg->data[6] & 0x1FU) << 4) | (msg->data[5] >> 4);
     int raw_accel_min = ((msg->data[5] & 0x0FU) << 5) | (msg->data[4] >> 3);
-    int acc_state = msg->data[1] >> 4;
-
-    if (tesla_longitudinal || tesla_fsd_long_chill) {
-      const LongitudinalLimits active_long_limits = tesla_fsd_long_chill ? TESLA_FSD_LONG_CHILL_LIMITS : TESLA_LONG_LIMITS;
-      if ((raw_accel_max < active_long_limits.inactive_accel) && (raw_accel_min < active_long_limits.inactive_accel)) {
-        violation = true;
-      }
-      violation |= longitudinal_accel_checks(raw_accel_max, active_long_limits);
-      violation |= longitudinal_accel_checks(raw_accel_min, active_long_limits);
-    } else {
-      // Can only send cancel longitudinal messages when not controlling longitudinal
-      if (acc_state != 13) {  // ACC_CANCEL_GENERIC_SILENT
-        violation = true;
-      }
-
-      // No actuation is allowed when not controlling longitudinal
-      if ((raw_accel_max != TESLA_LONG_LIMITS.inactive_accel) || (raw_accel_min != TESLA_LONG_LIMITS.inactive_accel)) {
-        violation = true;
-      }
+    if ((raw_accel_max < TESLA_FSD_LONG_CHILL_LIMITS.inactive_accel) &&
+        (raw_accel_min < TESLA_FSD_LONG_CHILL_LIMITS.inactive_accel)) {
+      violation = true;
     }
+    violation |= longitudinal_accel_checks(raw_accel_max, TESLA_FSD_LONG_CHILL_LIMITS);
+    violation |= longitudinal_accel_checks(raw_accel_min, TESLA_FSD_LONG_CHILL_LIMITS);
   }
 
   if (msg->addr == 0x209U) {
@@ -403,7 +383,7 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     for (int i = 1; i < 8; i++) {
       checksum += msg->data[i];
     }
-    if (!tesla_fsd_long_chill || (long_control_stack != 3U) || (msg->data[0] != checksum) || tesla_stock_aeb) {
+    if ((long_control_stack != 3U) || (msg->data[0] != checksum) || tesla_stock_aeb) {
       violation = true;
     }
     int raw_accel_fwd_t0 = ((msg->data[1] >> 5) | (msg->data[2] << 3)) & 0x7FFU;
@@ -443,11 +423,11 @@ static bool tesla_fwd_hook(int bus_num, int addr) {
         block_msg = true;
       }
 
-      if ((tesla_longitudinal || tesla_fsd_long_chill) && (addr == 0x2b9) && !tesla_stock_aeb) {
-        block_msg = tesla_fsd_long_chill ? controls_allowed : true;
+      if ((addr == 0x2b9) && !tesla_stock_aeb) {
+        block_msg = true;
       }
-      if ((tesla_longitudinal || tesla_fsd_long_chill) && (addr == 0x209) && !tesla_stock_aeb) {
-        block_msg = tesla_fsd_long_chill ? (controls_allowed && (tesla_long_control_stack == 3U)) : true;
+      if ((addr == 0x209) && (tesla_long_control_stack == 3U) && !tesla_stock_aeb) {
+        block_msg = true;
       }
     }
   }
@@ -456,15 +436,6 @@ static bool tesla_fwd_hook(int bus_num, int addr) {
 }
 
 static safety_config tesla_init(uint16_t param) {
-
-  static const CanMsg TESLA_M3_Y_TX_MSGS[] = {
-    {0x488, 0, 4, .check_relay = true, .disable_static_blocking = true},   // DAS_steeringControl
-    {0x2b9, 0, 8, .check_relay = false},                                   // DAS_control (for cancel)
-    {0x209, 0, 8, .check_relay = false},                                   // DAS_longControl stack 3
-    {0x27D, 0, 3, .check_relay = true, .disable_static_blocking = true},   // APS_eacMonitor
-    {0x370, 2, 8, .check_relay = false},                                   // EPAS3S_sysStatus counter+1 echo
-    {0x3E9, 1, 8, .check_relay = false},                                   // DAS_bodyControls cancel turn
-  };
 
   static const CanMsg TESLA_M3_Y_LONG_TX_MSGS[] = {
     {0x488, 0, 4, .check_relay = true, .disable_static_blocking = true},  // DAS_steeringControl
@@ -478,10 +449,6 @@ static safety_config tesla_init(uint16_t param) {
   const uint16_t TESLA_FLAG_FSD_14 = 2;
   tesla_fsd_14 = GET_FLAG(param, TESLA_FLAG_FSD_14);
 
-#ifdef ALLOW_DEBUG
-  const uint16_t TESLA_FLAG_LONGITUDINAL_CONTROL = 1;
-  tesla_longitudinal = GET_FLAG(param, TESLA_FLAG_LONGITUDINAL_CONTROL);
-#endif
   const uint16_t TESLA_FLAG_FSD_LONG_CHILL = 4;
   tesla_fsd_long_chill = GET_FLAG(param, TESLA_FLAG_FSD_LONG_CHILL);
 
@@ -523,11 +490,7 @@ static safety_config tesla_init(uint16_t param) {
   };
 
   safety_config ret;
-  if (tesla_longitudinal) {
-    SET_TX_MSGS(TESLA_M3_Y_LONG_TX_MSGS, ret);
-  } else {
-    SET_TX_MSGS(TESLA_M3_Y_TX_MSGS, ret);
-  }
+  SET_TX_MSGS(TESLA_M3_Y_LONG_TX_MSGS, ret);
 
   if (tesla_has_vehicle_bus) {
     SET_RX_CHECKS(tesla_model3_y_vehicle_bus_rx_checks, ret);

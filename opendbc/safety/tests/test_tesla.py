@@ -35,8 +35,8 @@ def round_angle(apply_angle, can_offset=0):
 class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, common.LongitudinalAccelSafetyTest):
   SAFETY_PARAM = 0
 
-  RELAY_MALFUNCTION_ADDRS = {0: (MSG_DAS_steeringControl, MSG_APS_eacMonitor)}
-  FWD_BLACKLISTED_ADDRS = {2: [MSG_DAS_steeringControl, MSG_APS_eacMonitor]}
+  RELAY_MALFUNCTION_ADDRS = {0: (MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control, MSG_DAS_LongControl)}
+  FWD_BLACKLISTED_ADDRS = {2: [MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control]}
   TX_MSGS = [[MSG_DAS_steeringControl, 0], [MSG_APS_eacMonitor, 0], [MSG_DAS_Control, 0],
              [MSG_DAS_LongControl, 0], [MSG_EPAS_Sys_Status, 2], [MSG_DAS_Body_Controls, 1]]
 
@@ -56,13 +56,15 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
   # Real time limits
   LATERAL_FREQUENCY = 50  # Hz
 
-  # Long control limits
-  MAX_ACCEL = 2.0
-  MIN_ACCEL = -3.48
+  # Long control limits shared by stock bridge and sunnypilot sources.
+  LONGITUDINAL = True
+  MAX_ACCEL = 3.0
+  MIN_ACCEL = -5.0
   INACTIVE_ACCEL = 0.0
 
   cnt_epas = 0
   cnt_angle_cmd = 0
+  cnt_long_stack = 0
 
   packer: CANPackerSafety
 
@@ -223,6 +225,14 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     # For common.LongitudinalAccelSafetyTest
     return self._long_control_msg(10, accel_limits=(accel, max(accel, 0)))
 
+  def _long_control_209_msg(self, accel=0.0, stack=3, counter=0, bus=0):
+    values = {
+      "DAS_longControlCounter": counter,
+      "DAS_velocityProfile_accelFwd_t0": accel,
+      "DAS_longControlStack": stack,
+    }
+    return self.packer.make_can_msg_safety("DAS_longControl", bus, values)
+
   def test_rx_hook(self):
     # counter check
     for msg_type in ("angle", "long", "speed", "speed_2"):
@@ -354,6 +364,8 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
 
   def _rx_long_control_stack(self, stack):
     dat = bytearray(8)
+    dat[1] = self.cnt_long_stack % 8
+    self.__class__.cnt_long_stack += 1
     dat[7] = (stack & 0x7) << 5
     checksum = (MSG_DAS_LongControl & 0xFF) + ((MSG_DAS_LongControl >> 8) & 0xFF)
     for i in range(1, 8):
@@ -361,22 +373,45 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     dat[0] = checksum & 0xFF
     self.assertTrue(self._rx(make_msg(2, MSG_DAS_LongControl, 8, bytes(dat))))
 
-  def test_fsd_long_chill_fwd(self):
+  def test_longitudinal_replacement_fwd(self):
     self._rx(self._pcm_status_msg(False, 0))
-    self.safety.tesla_set_fsd_long_chill(False)
-    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
-    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
-    self.safety.tesla_set_fsd_long_chill(True)
-    self.safety.set_controls_allowed(False)
-    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
-    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+    for bridge_long in (False, True):
+      self.safety.tesla_set_fsd_long_chill(bridge_long)
+      for controls_allowed in (False, True):
+        self.safety.set_controls_allowed(controls_allowed)
+        self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+
+        self._rx_long_control_stack(2)
+        self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+        self._rx_long_control_stack(3)
+        self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+
+  def test_209_tx_independent_of_bridge_long(self):
     self.safety.set_controls_allowed(True)
-    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
-    # 0x209 is only replaced when the last stock stack is 3.
-    self._rx_long_control_stack(2)
+    for bridge_long in (False, True):
+      self.safety.tesla_set_fsd_long_chill(bridge_long)
+      self.assertTrue(self._tx(self._long_control_209_msg(accel=1.0, stack=3)))
+      self.assertFalse(self._tx(self._long_control_209_msg(accel=1.0, stack=2)))
+
+    self.safety.set_controls_allowed(False)
+    self.assertTrue(self._tx(self._long_control_209_msg(accel=0.0, stack=3)))
+    self.assertFalse(self._tx(self._long_control_209_msg(accel=1.0, stack=3)))
+
+  def test_209_tx_blocked_during_stock_aeb(self):
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._long_control_209_msg(accel=1.0, stack=3)))
+    self.assertTrue(self._rx(self._long_control_msg(10, aeb_event=1, bus=2)))
     self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+    self.assertFalse(self._tx(self._long_control_209_msg(accel=1.0, stack=3)))
+
+  def test_longitudinal_passthrough_during_autopark(self):
+    self._rx(self._pcm_status_msg(False, 0))
+    self._rx(self._pcm_status_msg(False, self.autopark_states["ACTIVE"]))
     self._rx_long_control_stack(3)
-    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_LongControl))
+    self.assertFalse(self._tx(self._long_control_msg(10)))
+    self.assertFalse(self._tx(self._long_control_209_msg(stack=3)))
 
   def test_steering_control_type(self):
     # Only angle control is allowed (no LANE_KEEP_ASSIST or EMERGENCY_LANE_KEEP)
@@ -477,15 +512,6 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
 
 class TestTeslaStockSafety(TestTeslaSafetyBase):
 
-  LONGITUDINAL = False
-
-  def test_cancel(self):
-    for acc_state in range(16):
-      self.safety.set_controls_allowed(True)
-      should_tx = acc_state == self.acc_states["ACC_CANCEL_GENERIC_SILENT"]
-      self.assertFalse(self._tx(self._long_control_msg(0, acc_state=acc_state, accel_limits=(self.MIN_ACCEL, self.MAX_ACCEL))))
-      self.assertEqual(should_tx, self._tx(self._long_control_msg(0, acc_state=acc_state)))
-
   def test_no_aeb(self):
     for aeb_event in range(4):
       should_tx = aeb_event == 0
@@ -493,15 +519,14 @@ class TestTeslaStockSafety(TestTeslaSafetyBase):
       self.assertEqual(ret, should_tx)
 
   def test_stock_aeb_no_cancel(self):
-    # No passthrough logic since we always forward DAS_control,
-    # but ensure we can't send cancel cmd while stock AEB is active
+    # Non-AEB stock control is always replaced, while stock AEB passes through.
     no_aeb_msg = self._long_control_msg(10, acc_state=self.acc_states["ACC_CANCEL_GENERIC_SILENT"], aeb_event=0)
     no_aeb_msg_cam = self._long_control_msg(10, aeb_event=0, bus=2)
     aeb_msg_cam = self._long_control_msg(10, aeb_event=1, bus=2)
 
-    # stock system sends no AEB -> no forwarding, and OP is allowed to TX
+    # stock system sends no AEB -> blocked from forwarding, and replacement TX is allowed
     self.assertEqual(1, self._rx(no_aeb_msg_cam))
-    self.assertEqual(0, self.safety.safety_fwd_hook(2, no_aeb_msg_cam.addr))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, no_aeb_msg_cam.addr))
     self.assertTrue(self._tx(no_aeb_msg))
 
     # stock system sends AEB -> forwarding, and OP is not allowed to TX
@@ -516,9 +541,6 @@ class TestTeslaFSD14StockSafety(TestTeslaStockSafety):
 
 class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
   SAFETY_PARAM = TeslaSafetyFlags.LONG_CONTROL
-
-  RELAY_MALFUNCTION_ADDRS = {0: (MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control)}
-  FWD_BLACKLISTED_ADDRS = {2: [MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control]}
 
   def test_no_aeb(self):
     for aeb_event in range(4):
@@ -598,8 +620,6 @@ class TestTeslaIgnition(unittest.TestCase):
 
 
 class TestTeslaVehicleBusSafety(TestTeslaSafetyBase):
-
-  LONGITUDINAL = False
 
   def setUp(self):
     super().setUp()

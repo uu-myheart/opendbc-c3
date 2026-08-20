@@ -18,7 +18,7 @@ class Actuators:
 
 
 def make_cs(v_ego=20.0, cruise_enabled=True, stock_aeb=False, acc_max=2.0, acc_min=-1.0,
-            counter=3, long_stack=3, long_counter=2, accel_fwd=1.5):
+            counter=3, long_stack=3, long_counter=2, accel_fwd=1.5, autopark=False):
   out = structs.CarState()
   out.vEgo = v_ego
   out.vEgoRaw = v_ego
@@ -57,15 +57,16 @@ def make_cs(v_ego=20.0, cruise_enabled=True, stock_aeb=False, acc_max=2.0, acc_m
     },
     das_body_controls=None,
     autopilot_state=2,
+    autopark=autopark,
   )
 
 
-def make_cc():
+def make_cc(accel=0.0, long_active=False, cancel=False):
   return SimpleNamespace(
     latActive=False,
-    actuators=Actuators(),
-    cruiseControl=SimpleNamespace(cancel=False),
-    longActive=False,
+    actuators=Actuators(accel=accel),
+    cruiseControl=SimpleNamespace(cancel=cancel),
+    longActive=long_active,
   )
 
 
@@ -88,28 +89,87 @@ class TestFsdLongChill(unittest.TestCase):
     cc._params = None
     return cc
 
-  def test_caps_2b9_and_209_when_cruise_enabled(self):
+  def test_tesla_longitudinal_is_always_prepared(self):
+    self.assertTrue(self.CP.openpilotLongitudinalControl)
+    self.assertFalse(self.CP.alphaLongitudinalAvailable)
+
+  @staticmethod
+  def _long_addrs(sends):
+    return [s[0] for s in sends if s[0] in (0x2B9, 0x209)]
+
+  @staticmethod
+  def _msg(sends, addr):
+    return next(s for s in sends if s[0] == addr)
+
+  def test_bridge_caps_2b9_and_209(self):
     cc = self.controller(True)
     CS = make_cs(acc_max=2.4, accel_fwd=2.4, v_ego=0.0)
     _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
-    addrs = [s[0] for s in sends]
-    self.assertIn(0x2B9, addrs)
-    self.assertIn(0x209, addrs)
+    self.assertEqual(self._long_addrs(sends), [0x209, 0x2B9])
 
-  def test_no_long_when_switch_off(self):
+  def test_switch_off_uses_own_2b9_and_still_bridges_209(self):
+    cc = self.controller(False)
+    CS = make_cs(counter=3)
+    _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+    self.assertEqual(self._long_addrs(sends), [0x209, 0x2B9])
+
+    # Stock counter is 3, while the first independent sunnypilot counter is 0.
+    _addr, dat, _bus = self._msg(sends, 0x2B9)
+    self.assertEqual(dat[6] >> 5, 0)
+
+  def test_own_2b9_counter_runs_at_25_hz(self):
     cc = self.controller(False)
     CS = make_cs()
-    _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
-    addrs = [s[0] for s in sends if s[0] in (0x2B9, 0x209)]
-    self.assertEqual(addrs, [])
+    counters = []
+    for _ in range(5):
+      _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+      for addr, dat, _bus in sends:
+        if addr == 0x2B9:
+          counters.append(dat[6] >> 5)
+    self.assertEqual(counters, [0, 1])
+
+  def test_own_2b9_is_inactive_when_longitudinal_inactive(self):
+    cc = self.controller(False)
+    CS = make_cs()
+    _actuators, sends = cc.update(make_cc(accel=1.5, long_active=False), SimpleNamespace(), CS, 0)
+    actual = self._msg(sends, 0x2B9)
+    expected = cc.tesla_can.create_longitudinal_command(4, 0.0, 0, CS.out.vEgo, False)
+    self.assertEqual(actual, expected)
+
+  def test_bridges_while_cruise_disabled(self):
+    for bridge_long in (False, True):
+      cc = self.controller(bridge_long)
+      CS = make_cs(cruise_enabled=False)
+      _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+      self.assertEqual(self._long_addrs(sends), [0x209, 0x2B9])
 
   def test_skips_209_when_not_stack3(self):
     cc = self.controller(True)
     CS = make_cs(long_stack=2)
     _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
-    addrs = [s[0] for s in sends]
-    self.assertIn(0x2B9, addrs)
-    self.assertNotIn(0x209, addrs)
+    self.assertEqual(self._long_addrs(sends), [0x2B9])
+
+  def test_does_not_repeat_stock_counters(self):
+    cc = self.controller(True)
+    CS = make_cs()
+    _actuators, first_sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+    _actuators, second_sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+    self.assertEqual(self._long_addrs(first_sends), [0x209, 0x2B9])
+    self.assertEqual(self._long_addrs(second_sends), [])
+
+  def test_no_replacement_tx_during_aeb(self):
+    for bridge_long in (False, True):
+      cc = self.controller(bridge_long)
+      CS = make_cs(stock_aeb=True)
+      _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+      self.assertEqual(self._long_addrs(sends), [])
+
+  def test_no_replacement_tx_during_autopark(self):
+    for bridge_long in (False, True):
+      cc = self.controller(bridge_long)
+      CS = make_cs(autopark=True)
+      _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+      self.assertEqual(self._long_addrs(sends), [])
 
 
 if __name__ == "__main__":

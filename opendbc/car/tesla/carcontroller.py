@@ -117,37 +117,41 @@ class CarController(CarControllerBase):
     if self.frame % 10 == 0:
       can_sends.append(self.tesla_can.create_steering_allowed())
 
-    # FSD long bridge takes priority over Alpha Longitudinal (same as openpilot).
+    stock_aeb = CS.out.stockAeb
+    autopark = getattr(CS, "autopark", False)
+    cap = self._get_fsd_long_chill_accel_max(CS.out.vEgo)
+
+    # Stack 3 DAS_longControl is always replaced with the processed stock frame,
+    # independent of the 0x2B9 longitudinal source selection.
+    das_long = getattr(CS, "das_long_control", None)
+    if not autopark and not stock_aeb and das_long is not None:
+      long_stack = int(das_long["DAS_longControlStack"])
+      long_counter = int(das_long["DAS_longControlCounter"])
+      if long_stack == 3 and long_counter != self.das_long_control_counter_last:
+        can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long, cap))
+        self.das_long_control_counter_last = long_counter
+      elif long_stack != 3:
+        self.das_long_control_counter_last = None
+    else:
+      self.das_long_control_counter_last = None
+
+    # Bridge Long selects the independent 0x2B9 source. Stock bridge frames keep
+    # the stock cadence/counter; sunnypilot longitudinal uses its own 25 Hz counter.
     if self._bridge_long_on():
-      cap = self._get_fsd_long_chill_accel_max(CS.out.vEgo)
-      if CS.out.cruiseState.enabled:
-        das_long = getattr(CS, "das_long_control", None)
-        if das_long is not None:
-          long_stack = int(das_long["DAS_longControlStack"])
-          long_counter = int(das_long["DAS_longControlCounter"])
-          if long_stack == 3 and long_counter != self.das_long_control_counter_last:
-            can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long, cap))
-            self.das_long_control_counter_last = long_counter
+      if not autopark and not stock_aeb:
         stock_counter = int(CS.das_control["DAS_controlCounter"])
-        if stock_counter != self.das_control_counter_last and not CS.out.stockAeb:
+        if stock_counter != self.das_control_counter_last:
           can_sends.append(self.tesla_can.create_longitudinal_bridge(CS.das_control, cap))
           self.das_control_counter_last = stock_counter
       else:
         self.das_control_counter_last = None
-        self.das_long_control_counter_last = None
-
-    elif self.CP.openpilotLongitudinalControl:
-      if self.frame % 4 == 0:
+    else:
+      self.das_control_counter_last = None
+      if not autopark and not stock_aeb and self.frame % 4 == 0:
         state = 13 if CC.cruiseControl.cancel else 4  # 4=ACC_ON, 13=ACC_CANCEL_GENERIC_SILENT
-        accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
+        accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX)) if CC.longActive else 0.0
         cntr = (self.frame // 4) % 8
         can_sends.append(self.tesla_can.create_longitudinal_command(state, accel, cntr, CS.out.vEgo, CC.longActive))
-
-    else:
-      # Increment counter so cancel is prioritized even without openpilot longitudinal
-      if CC.cruiseControl.cancel:
-        cntr = (CS.das_control["DAS_controlCounter"] + 1) % 8
-        can_sends.append(self.tesla_can.create_longitudinal_command(13, 0, cntr, CS.out.vEgo, False))
 
     # TODO: HUD control
     new_actuators = actuators.as_builder()
