@@ -105,6 +105,23 @@ class TestFsdLongChill(unittest.TestCase):
   def _msg(sends, addr):
     return next(s for s in sends if s[0] == addr)
 
+  def test_turn_signal_cancel_uses_carcontrolsp_decision(self):
+    body = {
+      "DAS_headlightRequest": 0,
+      "DAS_wiperSpeed": 0,
+      "DAS_turnIndicatorRequest": 1,
+      "DAS_turnIndicatorRequestReason": 0,
+      "DAS_bodyControlsCounter": 3,
+    }
+    for cancel, expected in ((False, False), (True, True)):
+      cc = self.controller(False, alpha_long=False)
+      CS = make_cs()
+      CS.autopilot_state = 6
+      CS.das_body_controls = body
+      CC_SP = SimpleNamespace(cancelFsdAutoTurnSignal=cancel)
+      _actuators, sends = cc.update(make_cc(), CC_SP, CS, 0)
+      self.assertEqual(0x3E9 in [addr for addr, _dat, _bus in sends], expected)
+
   def test_bridge_caps_2b9_and_209(self):
     cc = self.controller(True, alpha_long=False)
     CS = make_cs(acc_max=2.4, accel_fwd=2.4, v_ego=0.0)

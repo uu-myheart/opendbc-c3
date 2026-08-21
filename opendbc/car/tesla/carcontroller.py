@@ -78,7 +78,7 @@ class CarController(CarControllerBase):
     actuators = CC.actuators
     can_sends = []
 
-    cancel_enabled = bool(self._params.get_bool("CancelFsdAutoTurnSignal")) if self._params is not None else False
+    cancel_enabled = bool(getattr(CC_SP, "cancelFsdAutoTurnSignal", False))
     das_body = getattr(CS, "das_body_controls", None)
     if cancel_enabled and getattr(CS, "autopilot_state", 0) == 6 and das_body is not None:
       turn_request = int(das_body["DAS_turnIndicatorRequest"])
