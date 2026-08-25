@@ -13,6 +13,7 @@ from opendbc.car.tesla.values import DBC, CANBUS
 from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
 
 ButtonType = structs.CarState.ButtonEvent.Type
+DAS_ROAD_TIMEOUT_FRAMES = 50
 
 
 class CarStateExt:
@@ -21,6 +22,7 @@ class CarStateExt:
     self.CP_SP = CP_SP
 
     self.active_touch_points = 0
+    self.das_road_age = DAS_ROAD_TIMEOUT_FRAMES + 1
 
   def update(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
     if self.CP_SP.flags & TeslaFlagsSP.HAS_VEHICLE_BUS:
@@ -43,6 +45,16 @@ class CarStateExt:
     cp_party = can_parsers[Bus.party]
 
     cp_ap_party = can_parsers[Bus.ap_party]
+
+    das_road = cp_ap_party.vl["DAS_road"]
+    if cp_ap_party.vl_all["DAS_road"]["DAS_trafficLightColor"]:
+      self.das_road_age = 0
+    else:
+      self.das_road_age = min(self.das_road_age + 1, DAS_ROAD_TIMEOUT_FRAMES + 1)
+
+    ret_sp.trafficLightColor = int(das_road["DAS_trafficLightColor"])
+    ret_sp.stopLineDistance = float(das_road["DAS_stopLineDist"])
+    ret_sp.trafficLightValid = self.das_road_age <= DAS_ROAD_TIMEOUT_FRAMES
 
     speed_units = self.can_define.dv["DI_state"]["DI_speedUnits"].get(int(cp_party.vl["DI_state"]["DI_speedUnits"]), None)
     speed_limit = cp_ap_party.vl["DAS_status"]["DAS_fusedSpeedLimit"]

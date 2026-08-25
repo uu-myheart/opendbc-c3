@@ -167,3 +167,6 @@ class CarControlSP:
 @auto_dataclass
 class CarStateSP:
   speedLimit: float = auto_field()
+  trafficLightColor: int = auto_field()
+  stopLineDistance: float = auto_field()
+  trafficLightValid: bool = auto_field()

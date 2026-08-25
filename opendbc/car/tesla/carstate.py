@@ -150,7 +150,7 @@ class CarState(CarStateBase, CarStateExt):
   def get_can_parsers(CP, CP_SP):
     parsers = {
       Bus.party: CANParser(DBC[CP.carFingerprint][Bus.party], [], CANBUS.party),
-      Bus.ap_party: CANParser(DBC[CP.carFingerprint][Bus.party], [], CANBUS.autopilot_party),
+      Bus.ap_party: CANParser(DBC[CP.carFingerprint][Bus.party], [("DAS_road", float("nan"))], CANBUS.autopilot_party),
       **CarStateExt.get_parser(CP, CP_SP),
     }
     # Model Y Vehicle Bus (PIN9/10) layout for DAS_bodyControls only.
