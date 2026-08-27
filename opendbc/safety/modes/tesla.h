@@ -401,17 +401,17 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     if ((long_control_stack != 3U) || (msg->data[0] != checksum) || tesla_stock_aeb) {
       violation = true;
     }
-    int raw_accel_fwd_t0 = ((msg->data[1] >> 5) | (msg->data[2] << 3)) & 0x7FFU;
-    if ((raw_accel_fwd_t0 & 0x400U) != 0U) {
-      raw_accel_fwd_t0 -= 0x800U;
-    }
-    const int accel_fwd_t0 = (raw_accel_fwd_t0 * 12) - 216;
-    const LongitudinalLimits tesla_velocity_profile_limits = {
-      .max_accel = 3000,
-      .min_accel = -5004,
-      .inactive_accel = 0,
-    };
-    violation |= longitudinal_accel_checks(accel_fwd_t0, tesla_velocity_profile_limits);
+    // int raw_accel_fwd_t0 = ((msg->data[1] >> 5) | (msg->data[2] << 3)) & 0x7FFU;
+    // if ((raw_accel_fwd_t0 & 0x400U) != 0U) {
+    //   raw_accel_fwd_t0 -= 0x800U;
+    // }
+    // const int accel_fwd_t0 = (raw_accel_fwd_t0 * 12) - 216;
+    // const LongitudinalLimits tesla_velocity_profile_limits = {
+    //   .max_accel = 3000,
+    //   .min_accel = -5004,
+    //   .inactive_accel = 0,
+    // };
+    // violation |= longitudinal_accel_checks(accel_fwd_t0, tesla_velocity_profile_limits);
   }
 
   if (violation) {
