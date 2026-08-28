@@ -1,10 +1,11 @@
 import unittest
 from types import SimpleNamespace
 
+from opendbc.can import CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.tesla.carcontroller import CarController
 from opendbc.car.tesla.interface import CarInterface
-from opendbc.car.tesla.values import DBC
+from opendbc.car.tesla.values import CANBUS, DBC
 from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
 
 
@@ -18,7 +19,8 @@ class Actuators:
 
 
 def make_cs(v_ego=20.0, cruise_enabled=True, stock_aeb=False, acc_max=2.0, acc_min=-1.0,
-            counter=3, long_stack=3, long_counter=2, accel_fwd=1.5, autopark=False):
+            counter=3, long_stack=3, long_counter=2, accel_fwd=1.5,
+            jerk_t0t1=0.0, jerk_t1t2=0.0, autopark=False):
   out = structs.CarState()
   out.vEgo = v_ego
   out.vEgoRaw = v_ego
@@ -44,9 +46,9 @@ def make_cs(v_ego=20.0, cruise_enabled=True, stock_aeb=False, acc_max=2.0, acc_m
       "DAS_longControlCounter": long_counter,
       "DAS_gearRequest": 0,
       "DAS_velocityProfile_accelFwd_t0": accel_fwd,
-      "DAS_velocityProfile_jerkFwd_t0t1": 0.0,
+      "DAS_velocityProfile_jerkFwd_t0t1": jerk_t0t1,
       "DAS_velocityProfile_futureTargetSpeedFwd": 80.0,
-      "DAS_velocityProfile_jerkFwd_t1t2": 0.0,
+      "DAS_velocityProfile_jerkFwd_t1t2": jerk_t1t2,
       "DAS_velocityProfile_maxAllowedTargetErrorReg": 0.0,
       "DAS_velocityProfile_calcDelay": 0.0,
     },
@@ -75,7 +77,7 @@ class TestFsdLongChill(unittest.TestCase):
     self.CP = CarInterface.get_non_essential_params("TESLA_MODEL_Y")
     self.dbc_names = {Bus.party: DBC[self.CP.carFingerprint][Bus.party]}
 
-  def controller(self, long_chill=True, alpha_long=True):
+  def controller(self, long_chill=True, alpha_long=True, jerk_limit=False, jerk_min=-3.0, jerk_max=3.0):
     CP_SP = structs.CarParamsSP()
     if long_chill:
       CP_SP.flags |= int(TeslaFlagsSP.FSD_LONG_CHILL)
@@ -89,8 +91,16 @@ class TestFsdLongChill(unittest.TestCase):
     values = {
       "AlphaLongitudinalEnabled": alpha_long,
       "TeslaFsdLongChill": long_chill,
+      "TeslaFsdJerkLimit": jerk_limit,
+      "TeslaFsdJerkMin": str(jerk_min),
+      "TeslaFsdJerkMax": str(jerk_max),
     }
-    cc._params = SimpleNamespace(get_bool=lambda key: values.get(key, False))
+    cc._params = SimpleNamespace(
+      get_bool=lambda key: bool(values.get(key, False)),
+      get=lambda key: values.get(key),
+    )
+    cc.update_params(cc._params)
+    cc.jerk_limits = cc._load_209_jerk_limits()
     return cc
 
   def test_tesla_longitudinal_is_always_prepared(self):
@@ -127,6 +137,25 @@ class TestFsdLongChill(unittest.TestCase):
     CS = make_cs(acc_max=2.4, accel_fwd=2.4, v_ego=0.0)
     _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
     self.assertEqual(self._long_addrs(sends), [0x209, 0x2B9])
+
+  def test_209_jerk_limit_clamps_both_profile_fields(self):
+    cc = self.controller(True, alpha_long=False, jerk_limit=True, jerk_min=-3.0, jerk_max=3.0)
+    CS = make_cs(jerk_t0t1=-12.0, jerk_t1t2=5.52)
+    _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+
+    addr, dat, bus = self._msg(sends, 0x209)
+    parser = CANParser(self.dbc_names[Bus.party], [("DAS_longControl", 0)], CANBUS.party)
+    parser.update((1, [(addr, dat, bus)]))
+    self.assertAlmostEqual(parser.vl["DAS_longControl"]["DAS_velocityProfile_jerkFwd_t0t1"], -3.0)
+    self.assertAlmostEqual(parser.vl["DAS_longControl"]["DAS_velocityProfile_jerkFwd_t1t2"], 3.0)
+
+  def test_209_jerk_limit_off_preserves_stock_values(self):
+    cc = self.controller(True, alpha_long=False, jerk_limit=False)
+    CS = make_cs(jerk_t0t1=-4.2, jerk_t1t2=3.72)
+    expected = cc.tesla_can.create_longitudinal_209_bridge(
+      CS.das_long_control, cc._get_fsd_long_chill_accel_max(CS.out.vEgo))
+    _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+    self.assertEqual(self._msg(sends, 0x209), expected)
 
   def test_alpha_long_uses_own_2b9_and_ignores_bridge_long(self):
     for bridge_long in (False, True):

@@ -404,6 +404,9 @@ class CarControllerBase(ABC):
     self.frame = 0
     self.secoc_key: bytes = b"00" * 16
 
+  def update_params(self, params) -> None:
+    pass
+
   @abstractmethod
   def update(self, CC: structs.CarControl, CC_SP: structs.CarControlSP, CS: CarStateBase, now_nanos: int) -> tuple[structs.CarControl.Actuators, list[CanData]]:
     pass

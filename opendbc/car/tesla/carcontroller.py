@@ -22,7 +22,19 @@ def get_safety_CP():
   return CarInterface.get_non_essential_params("TESLA_MODEL_Y")
 
 
+class TeslaSettings:
+  def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool):
+    self.bridge_lat = bridge_lat
+    self.bridge_long = bridge_long
+    self.alpha_long = alpha_long
+
+
 class CarController(CarControllerBase):
+  JERK_SIGNAL_MIN = -15.36
+  JERK_SIGNAL_MAX = 15.24
+  JERK_LIMIT_DEFAULT_MIN = -3.0
+  JERK_LIMIT_DEFAULT_MAX = 3.0
+
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
     self.apply_angle_last = 0
@@ -36,6 +48,9 @@ class CarController(CarControllerBase):
     vehicle_packer = CANPacker("tesla_modely_das_bodycontrols")
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
+    self.settings = TeslaSettings(False, False, False)
+    self.update_params(self._params)
+    self.jerk_limits = self._load_209_jerk_limits()
 
     # Dynamic accel curve packed into CP_SP.flags (same encoding as openpilot).
     accel_start_units = (self.CP_SP.flags & TeslaFlagsSP.FSD_LONG_CHILL_DYNAMIC_ACCEL_START_MASK.value) >> 8
@@ -50,20 +65,37 @@ class CarController(CarControllerBase):
     # Vehicle model used for lateral limiting
     self.VM = VehicleModel(get_safety_CP())
 
-  def _bridge_lat_on(self):
-    if self._params is not None:
-      return bool(self._params.get_bool("TeslaFsdBridgeLat"))
-    return bool(self.CP_SP.flags & TeslaFlagsSP.FSD_BRIDGE_LAT)
+  def update_params(self, params) -> None:
+    if params is None:
+      settings = TeslaSettings(
+        bool(self.CP_SP.flags & TeslaFlagsSP.FSD_BRIDGE_LAT),
+        bool(self.CP_SP.flags & TeslaFlagsSP.FSD_LONG_CHILL),
+        bool(self.CP.openpilotLongitudinalControl),
+      )
+    else:
+      settings = TeslaSettings(
+        bool(params.get_bool("TeslaFsdBridgeLat")),
+        bool(params.get_bool("TeslaFsdLongChill")),
+        bool(params.get_bool("AlphaLongitudinalEnabled")),
+      )
+    self.settings = settings
 
-  def _bridge_long_on(self):
-    if self._params is not None:
-      return bool(self._params.get_bool("TeslaFsdLongChill"))
-    return bool(self.CP_SP.flags & TeslaFlagsSP.FSD_LONG_CHILL)
+  def _load_209_jerk_limits(self):
+    if self._params is None or not self._params.get_bool("TeslaFsdJerkLimit"):
+      return None
 
-  def _alpha_long_on(self):
-    if self._params is not None:
-      return bool(self._params.get_bool("AlphaLongitudinalEnabled"))
-    return bool(self.CP.openpilotLongitudinalControl)
+    try:
+      jerk_min = float(self._params.get("TeslaFsdJerkMin"))
+    except (TypeError, ValueError):
+      jerk_min = self.JERK_LIMIT_DEFAULT_MIN
+    try:
+      jerk_max = float(self._params.get("TeslaFsdJerkMax"))
+    except (TypeError, ValueError):
+      jerk_max = self.JERK_LIMIT_DEFAULT_MAX
+
+    jerk_min = float(np.clip(jerk_min, self.JERK_SIGNAL_MIN, 0.0))
+    jerk_max = float(np.clip(jerk_max, 0.0, self.JERK_SIGNAL_MAX))
+    return jerk_min, jerk_max
 
   def _get_fsd_long_chill_accel_max(self, v_ego):
     speed_kph = v_ego * 3.6
@@ -77,6 +109,7 @@ class CarController(CarControllerBase):
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
     can_sends = []
+    settings = self.settings
 
     cancel_enabled = bool(getattr(CC_SP, "cancelFsdAutoTurnSignal", False))
     das_body = getattr(CS, "das_body_controls", None)
@@ -95,7 +128,7 @@ class CarController(CarControllerBase):
     lat_active = CC.latActive and CS.hands_on_level < 3
 
     if self.frame % CarControllerParams.STEER_STEP == 0:
-      fsd_bridge_active = self._bridge_lat_on()
+      fsd_bridge_active = settings.bridge_lat
       if fsd_bridge_active:
         # Tesla CAN steering angles use the opposite sign from openpilot's convention.
         stock = CS.das_steering_control
@@ -124,8 +157,8 @@ class CarController(CarControllerBase):
 
     stock_aeb = CS.out.stockAeb
     autopark = getattr(CS, "autopark", False)
-    alpha_long = self._alpha_long_on()
-    bridge_long = self._bridge_long_on()
+    alpha_long = settings.alpha_long
+    bridge_long = settings.bridge_long
     bridge_stock_long = bridge_long and not alpha_long
     cap = self._get_fsd_long_chill_accel_max(CS.out.vEgo)
 
@@ -136,7 +169,7 @@ class CarController(CarControllerBase):
       long_stack = int(das_long["DAS_longControlStack"])
       long_counter = int(das_long["DAS_longControlCounter"])
       if long_stack == 3 and long_counter != self.das_long_control_counter_last:
-        can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long, cap))
+        can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long, cap, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
       elif long_stack != 3:
         self.das_long_control_counter_last = None

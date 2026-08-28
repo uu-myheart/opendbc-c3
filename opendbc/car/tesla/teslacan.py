@@ -61,16 +61,22 @@ class TeslaCAN:
       values["DAS_accelMin"] = min(float(values["DAS_accelMin"]), accel_max)
     return self.packer.make_can_msg("DAS_control", CANBUS.party, values)
 
-  def create_longitudinal_209_bridge(self, stock_control, accel_max_limit):
+  def create_longitudinal_209_bridge(self, stock_control, accel_max_limit, jerk_limits=None):
     accel_fwd_t0 = min(float(stock_control["DAS_velocityProfile_accelFwd_t0"]), accel_max_limit)
     accel_fwd_t0 = math.floor(((accel_fwd_t0 + 0.216) / 0.012) + 1e-9) * 0.012 - 0.216
+    jerk_t0t1 = float(stock_control["DAS_velocityProfile_jerkFwd_t0t1"])
+    jerk_t1t2 = float(stock_control["DAS_velocityProfile_jerkFwd_t1t2"])
+    if jerk_limits is not None:
+      jerk_min, jerk_max = jerk_limits
+      jerk_t0t1 = min(max(jerk_t0t1, jerk_min), jerk_max)
+      jerk_t1t2 = min(max(jerk_t1t2, jerk_min), jerk_max)
     values = {
       "DAS_longControlCounter": int(stock_control["DAS_longControlCounter"]),
       "DAS_gearRequest": int(stock_control["DAS_gearRequest"]),
       "DAS_velocityProfile_accelFwd_t0": accel_fwd_t0,
-      "DAS_velocityProfile_jerkFwd_t0t1": float(stock_control["DAS_velocityProfile_jerkFwd_t0t1"]),
+      "DAS_velocityProfile_jerkFwd_t0t1": jerk_t0t1,
       "DAS_velocityProfile_futureTargetSpeedFwd": float(stock_control["DAS_velocityProfile_futureTargetSpeedFwd"]),
-      "DAS_velocityProfile_jerkFwd_t1t2": float(stock_control["DAS_velocityProfile_jerkFwd_t1t2"]),
+      "DAS_velocityProfile_jerkFwd_t1t2": jerk_t1t2,
       "DAS_velocityProfile_maxAllowedTargetErrorReg": float(stock_control["DAS_velocityProfile_maxAllowedTargetErrorReg"]),
       "DAS_velocityProfile_calcDelay": float(stock_control["DAS_velocityProfile_calcDelay"]),
       "DAS_longControlStack": 3,
