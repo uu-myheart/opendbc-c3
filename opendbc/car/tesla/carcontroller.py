@@ -132,13 +132,15 @@ class CarController(CarControllerBase):
       if fsd_bridge_active:
         # Tesla CAN steering angles use the opposite sign from openpilot's convention.
         stock = CS.das_steering_control
-        desired_angle = -float(stock["DAS_steeringAngleRequest"])
+        apply_angle = -float(stock["DAS_steeringAngleRequest"])
       else:
         desired_angle = actuators.steeringAngleDeg
+        self.apply_angle_last = apply_steer_angle_limits_vm(desired_angle, self.apply_angle_last, CS.out.vEgoRaw,
+                                                            CS.out.steeringAngleDeg, lat_active, CarControllerParams, self.VM)
+        apply_angle = self.apply_angle_last
 
-      self.apply_angle_last = apply_steer_angle_limits_vm(desired_angle, self.apply_angle_last, CS.out.vEgoRaw,
-                                                          CS.out.steeringAngleDeg, lat_active, CarControllerParams, self.VM)
-      apply_angle, steer_enabled = self.coop_steer.update(self.apply_angle_last, lat_active, self.CP_SP, CS, self.VM)
+      apply_angle, steer_enabled = self.coop_steer.update(
+        apply_angle, lat_active, self.CP_SP, CS, self.VM, apply_limits=not fsd_bridge_active)
       self.apply_angle_mixed = apply_angle
 
       if fsd_bridge_active:

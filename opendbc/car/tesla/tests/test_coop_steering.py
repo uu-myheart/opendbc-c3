@@ -34,9 +34,9 @@ class TestCoopSteering(unittest.TestCase):
     self.VM = VehicleModel(CP)
     self.controller = CoopSteeringCarController()
 
-  def step(self, apply_angle, torque, enabled=True, lat_active=True, v_ego=20.0):
+  def step(self, apply_angle, torque, enabled=True, lat_active=True, v_ego=20.0, apply_limits=True):
     return self.controller.update(apply_angle, lat_active, make_cp_sp(enabled),
-                                  make_cs(torque=torque, v_ego=v_ego), self.VM)
+                                  make_cs(torque=torque, v_ego=v_ego), self.VM, apply_limits=apply_limits)
 
   def test_centering_gain_matches_openpilot_time_rate(self):
     self.assertEqual(STEER_OVERRIDE_DELTA_GAIN_LIMIT_CENTERING,
@@ -93,6 +93,10 @@ class TestCoopSteering(unittest.TestCase):
 
     self.step(4.0, torque=2.0)
     self.assertLess(self.controller.angle_override - override_before, 4.0)
+
+  def test_limit_bypass_preserves_desired_angle(self):
+    out = self.step(20.0, torque=0.0, enabled=False, apply_limits=False)
+    self.assertEqual(out.steeringAngleDeg, 20.0)
 
   def test_output_includes_override_when_enabled(self):
     out = None

@@ -144,10 +144,12 @@ class CoopSteeringCarController:
       STEER_RESUME_RATE_LIMIT_RAMP_RATE * DT_LAT_CTRL ** 2)
     return self.resume_rate_limiter.update(apply_angle, angle_rate_delta_lim)
 
-  def update(self, apply_angle, lat_active, CP_SP: structs.CarParamsSP, CS, VM: VehicleModel) -> CoopSteeringDataSP:
+  def update(self, apply_angle, lat_active, CP_SP: structs.CarParamsSP, CS, VM: VehicleModel,
+             apply_limits: bool = True) -> CoopSteeringDataSP:
     angle_coop_enabled = CP_SP.flags & TeslaFlagsSP.COOP_STEERING.value
 
-    apply_angle = self.resume_steer_desired_rate_limit(lat_active, apply_angle)
+    if apply_limits:
+      apply_angle = self.resume_steer_desired_rate_limit(lat_active, apply_angle)
 
     if not lat_active or not angle_coop_enabled:
       self.reset_override_state(apply_angle)
@@ -159,11 +161,13 @@ class CoopSteeringCarController:
     self.apply_angle_last = apply_angle
     apply_angle += self.update_override_angle(apply_angle_delta, CS.out.steeringTorque, CS.out.vEgo, VM)
 
-    # final rate limit - matching this branch's 50 Hz panda safety
-    self.coop_apply_angle_sat_last = apply_steer_angle_limits_vm(
-      apply_angle, self.coop_apply_angle_sat_last, CS.out.vEgoRaw,
-      CS.out.steeringAngleDeg, lat_active, CarControllerParams, VM)
-    sat_error = apply_angle - self.coop_apply_angle_sat_last
-    self.unwind_override_angle_progressive(sat_error)
+    if apply_limits:
+      # final rate limit - matching this branch's 50 Hz panda safety
+      self.coop_apply_angle_sat_last = apply_steer_angle_limits_vm(
+        apply_angle, self.coop_apply_angle_sat_last, CS.out.vEgoRaw,
+        CS.out.steeringAngleDeg, lat_active, CarControllerParams, VM)
+      sat_error = apply_angle - self.coop_apply_angle_sat_last
+      self.unwind_override_angle_progressive(sat_error)
+      apply_angle = self.coop_apply_angle_sat_last
 
-    return CoopSteeringDataSP(self.coop_apply_angle_sat_last, lat_active)
+    return CoopSteeringDataSP(apply_angle, lat_active)

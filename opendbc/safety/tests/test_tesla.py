@@ -86,6 +86,7 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     self.safety.init_tests()
     self.safety.tesla_set_nag_killer_enabled(True)
     self.safety.tesla_set_alpha_long_enabled(True)
+    self.safety.tesla_set_fsd_bridge_lat(False)
 
   def _angle_cmd_msg(self, angle: float, state: bool | int, increment_timer: bool = True, bus: int = 0):
     # If FSD 14, translate steer control type to new flipped definition
@@ -104,6 +105,15 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
               "EPAS3S_sysStatusCounter": self.cnt_epas % 16}
     self.__class__.cnt_epas += 1
     return self.packer.make_can_msg_safety("EPAS3S_sysStatus", 0, values)
+
+  def test_fsd_bridge_lat_skips_steering_vm_check(self):
+    self.assertTrue(self._rx(self._pcm_status_msg(True)))
+    self.safety.set_controls_allowed(True)
+    angle_cmd = self._angle_cmd_msg(100.0, True)
+    self.assertFalse(self._tx(angle_cmd))
+
+    self.safety.tesla_set_fsd_bridge_lat(True)
+    self.assertTrue(self._tx(angle_cmd))
 
   def test_epas_echo_tx_whitelist(self):
     self.assertTrue(self._rx(self._pcm_status_msg(False)))

@@ -39,10 +39,11 @@ bool tesla_has_vehicle_bus = false;
 extern uint8_t tesla_mads_screen_button_fingers;
 uint8_t tesla_mads_screen_button_fingers = 0U;
 
-// Runtime flags via USB 0xF4: bit0 = Kill Nag, bit1 = Bridge Long, bit2 = Alpha Long.
+// Runtime flags via USB 0xF4: bit0 = Kill Nag, bit1 = Bridge Long, bit2 = Alpha Long, bit3 = Bridge Lat.
 static bool tesla_nag_killer_enabled = false;
 static bool tesla_fsd_long_chill = false;
 static bool tesla_alpha_long_enabled = false;
+static bool tesla_fsd_bridge_lat = false;
 static uint8_t tesla_nag_ap_state = 0xFFU;
 static uint8_t tesla_nag_hands_on_require = 0xFFU;
 
@@ -56,6 +57,10 @@ void tesla_set_fsd_long_chill(bool enabled) {
 
 void tesla_set_alpha_long_enabled(bool enabled) {
   tesla_alpha_long_enabled = enabled;
+}
+
+void tesla_set_fsd_bridge_lat(bool enabled) {
+  tesla_fsd_bridge_lat = enabled;
 }
 
 static uint8_t tesla_get_counter(const CANPacket_t *msg) {
@@ -346,7 +351,8 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     bool steer_control_enabled = (steer_control_type == angle_ctrl_type) ||  // ANGLE_CONTROL
                                  (steer_control_type == lkas_ctrl_type);     // LANE_KEEP_ASSIST
 
-    if (steer_angle_cmd_checks_vm(desired_angle, steer_control_enabled, TESLA_STEERING_LIMITS, TESLA_STEERING_PARAMS)) {
+    if (!tesla_fsd_bridge_lat &&
+        steer_angle_cmd_checks_vm(desired_angle, steer_control_enabled, TESLA_STEERING_LIMITS, TESLA_STEERING_PARAMS)) {
       violation = true;
     }
 
