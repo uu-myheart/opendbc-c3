@@ -170,3 +170,7 @@ class CarStateSP:
   trafficLightColor: int = auto_field()
   stopLineDistance: float = auto_field()
   trafficLightValid: bool = auto_field()
+  tesla209Accel: float = auto_field()
+  tesla209Speed: float = auto_field()
+  comma2B9Accel: float = auto_field()
+  comma2B9Speed: float = auto_field()

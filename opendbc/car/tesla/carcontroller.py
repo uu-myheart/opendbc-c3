@@ -1,6 +1,7 @@
 import numpy as np
 from opendbc.can import CANPacker
 from opendbc.car import Bus
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_steer_angle_limits_vm
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.tesla.teslacan import TeslaCAN
@@ -164,6 +165,11 @@ class CarController(CarControllerBase):
     bridge_stock_long = bridge_long and not alpha_long
     cap = self._get_fsd_long_chill_accel_max(CS.out.vEgo)
 
+    accel_max = min(CarControllerParams.ACCEL_MAX, cap)
+    accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, accel_max)) if CC.longActive else 0.0
+    CS.comma2B9Accel = accel
+    CS.comma2B9Speed = min(max(CS.out.vEgo + accel, 0.0) * CV.MS_TO_KPH, 400.0)
+
     # Bridge Long processes stock stack 3 DAS_longControl only while stock
     # longitudinal is selected and cruise is active.
     das_long = getattr(CS, "das_long_control", None)
@@ -185,10 +191,6 @@ class CarController(CarControllerBase):
       self.das_control_counter_last = None
       if not autopark and not stock_aeb and self.frame % 4 == 0:
         state = 13 if CC.cruiseControl.cancel else 4  # 4=ACC_ON, 13=ACC_CANCEL_GENERIC_SILENT
-        # Apply the same speed-dependent acceleration ceiling to sunnypilot's
-        # own 0x2B9 output in both normal and experimental longitudinal modes.
-        accel_max = min(CarControllerParams.ACCEL_MAX, cap)
-        accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, accel_max)) if CC.longActive else 0.0
         cntr = (self.frame // 4) % 8
         can_sends.append(self.tesla_can.create_longitudinal_command(state, accel, cntr, CS.out.vEgo, CC.longActive))
     elif bridge_stock_long and CS.out.cruiseState.enabled:

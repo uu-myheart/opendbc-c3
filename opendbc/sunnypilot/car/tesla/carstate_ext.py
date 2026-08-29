@@ -23,6 +23,8 @@ class CarStateExt:
 
     self.active_touch_points = 0
     self.das_road_age = DAS_ROAD_TIMEOUT_FRAMES + 1
+    self.comma2B9Accel = 0.0
+    self.comma2B9Speed = 0.0
 
   def update(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
     if self.CP_SP.flags & TeslaFlagsSP.HAS_VEHICLE_BUS:
@@ -55,6 +57,14 @@ class CarStateExt:
     ret_sp.trafficLightColor = int(das_road["DAS_trafficLightColor"])
     ret_sp.stopLineDistance = float(das_road["DAS_stopLineDist"])
     ret_sp.trafficLightValid = self.das_road_age <= DAS_ROAD_TIMEOUT_FRAMES
+
+    das_long_control = self.das_long_control
+    if int(das_long_control["DAS_longControlStack"]) == 3:
+      ret_sp.tesla209Accel = float(das_long_control["DAS_velocityProfile_accelFwd_t0"])
+      ret_sp.tesla209Speed = float(das_long_control["DAS_velocityProfile_futureTargetSpeedFwd"])
+
+    ret_sp.comma2B9Accel = self.comma2B9Accel
+    ret_sp.comma2B9Speed = self.comma2B9Speed
 
     speed_units = self.can_define.dv["DI_state"]["DI_speedUnits"].get(int(cp_party.vl["DI_state"]["DI_speedUnits"]), None)
     speed_limit = cp_ap_party.vl["DAS_status"]["DAS_fusedSpeedLimit"]
