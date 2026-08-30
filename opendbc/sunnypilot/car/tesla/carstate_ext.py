@@ -58,10 +58,9 @@ class CarStateExt:
     ret_sp.stopLineDistance = float(das_road["DAS_stopLineDist"])
     ret_sp.trafficLightValid = self.das_road_age <= DAS_ROAD_TIMEOUT_FRAMES
 
-    das_long_control = self.das_long_control
-    if int(das_long_control["DAS_longControlStack"]) == 3:
-      ret_sp.tesla209Accel = float(das_long_control["DAS_velocityProfile_accelFwd_t0"])
-      ret_sp.tesla209Speed = float(das_long_control["DAS_velocityProfile_futureTargetSpeedFwd"])
+    if self.das_long_control is not None:
+      ret_sp.tesla209Accel = float(self.das_long_control["DAS_velocityProfile_accelFwd_t0"])
+      ret_sp.tesla209Speed = float(self.das_long_control["DAS_velocityProfile_futureTargetSpeedFwd"])
 
     ret_sp.comma2B9Accel = self.comma2B9Accel
     ret_sp.comma2B9Speed = self.comma2B9Speed

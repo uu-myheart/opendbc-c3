@@ -134,7 +134,8 @@ class CarState(CarStateBase, CarStateExt):
 
     # Messages needed by carcontroller
     self.das_control = copy.copy(cp_ap_party.vl["DAS_control"])
-    self.das_long_control = copy.copy(cp_ap_party.vl["DAS_longControl"])
+    das_long_control = cp_ap_party.vl["DAS_longControl"]
+    self.das_long_control = copy.copy(das_long_control) if int(das_long_control["DAS_longControlStack"]) == 3 else None
     self.das_steering_control = copy.copy(das_steering_control)
     cp_body = can_parsers.get("das_body")
     if cp_body is not None and "DAS_bodyControls" in cp_body.vl:

@@ -174,13 +174,10 @@ class CarController(CarControllerBase):
     # longitudinal is selected and cruise is active.
     das_long = getattr(CS, "das_long_control", None)
     if bridge_stock_long and CS.out.cruiseState.enabled and not autopark and not stock_aeb and das_long is not None:
-      long_stack = int(das_long["DAS_longControlStack"])
       long_counter = int(das_long["DAS_longControlCounter"])
-      if long_stack == 3 and long_counter != self.das_long_control_counter_last:
+      if long_counter != self.das_long_control_counter_last:
         can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long, cap, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
-      elif long_stack != 3:
-        self.das_long_control_counter_last = None
     else:
       self.das_long_control_counter_last = None
 
