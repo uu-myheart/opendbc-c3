@@ -181,7 +181,8 @@ class CarController(CarControllerBase):
       cruise_speed = CS.out.vCruise
       current_speed = CS.out.vEgo * CV.MS_TO_KPH
       stock_accel = float(das_long["DAS_velocityProfile_accelFwd_t0"])
-      kick_ass_active = (settings.kick_ass and not CC_SP.leadOne.status and cruise_speed >= 80.0 and
+      kick_ass_active = (settings.kick_ass and not CC_SP.kickAssNavigationBlocked and
+                         not CC_SP.leadOne.status and cruise_speed >= 80.0 and
                          cruise_speed - 20.0 < current_speed < cruise_speed and
                          -0.8 < stock_accel <= 0.0 and CS.comma2B9Accel > stock_accel and CS.comma2B9Accel > 0.0)
 
