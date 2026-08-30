@@ -25,6 +25,7 @@ class CarStateExt:
     self.das_road_age = DAS_ROAD_TIMEOUT_FRAMES + 1
     self.comma2B9Accel = 0.0
     self.comma2B9Speed = 0.0
+    self.kickAssActive = False
 
   def update(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
     if self.CP_SP.flags & TeslaFlagsSP.HAS_VEHICLE_BUS:
@@ -64,6 +65,7 @@ class CarStateExt:
 
     ret_sp.comma2B9Accel = self.comma2B9Accel
     ret_sp.comma2B9Speed = self.comma2B9Speed
+    ret_sp.kickAssActive = self.kickAssActive
 
     speed_units = self.can_define.dv["DI_state"]["DI_speedUnits"].get(int(cp_party.vl["DI_state"]["DI_speedUnits"]), None)
     speed_limit = cp_ap_party.vl["DAS_status"]["DAS_fusedSpeedLimit"]

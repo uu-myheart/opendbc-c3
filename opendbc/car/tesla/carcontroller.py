@@ -24,10 +24,11 @@ def get_safety_CP():
 
 
 class TeslaSettings:
-  def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool):
+  def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool, kick_ass: bool):
     self.bridge_lat = bridge_lat
     self.bridge_long = bridge_long
     self.alpha_long = alpha_long
+    self.kick_ass = kick_ass
 
 
 class CarController(CarControllerBase):
@@ -49,7 +50,7 @@ class CarController(CarControllerBase):
     vehicle_packer = CANPacker("tesla_modely_das_bodycontrols")
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
-    self.settings = TeslaSettings(False, False, False)
+    self.settings = TeslaSettings(False, False, False, False)
     self.update_params(self._params)
     self.jerk_limits = self._load_209_jerk_limits()
 
@@ -72,12 +73,14 @@ class CarController(CarControllerBase):
         bool(self.CP_SP.flags & TeslaFlagsSP.FSD_BRIDGE_LAT),
         bool(self.CP_SP.flags & TeslaFlagsSP.FSD_LONG_CHILL),
         bool(self.CP.openpilotLongitudinalControl),
+        False,
       )
     else:
       settings = TeslaSettings(
         bool(params.get_bool("TeslaFsdBridgeLat")),
         bool(params.get_bool("TeslaFsdLongChill")),
         bool(params.get_bool("AlphaLongitudinalEnabled")),
+        bool(params.get_bool("TeslaKickAss")),
       )
     self.settings = settings
 
@@ -173,13 +176,25 @@ class CarController(CarControllerBase):
     # Bridge Long processes stock stack 3 DAS_longControl only while stock
     # longitudinal is selected and cruise is active.
     das_long = getattr(CS, "das_long_control", None)
+    kick_ass_active = False
     if bridge_stock_long and CS.out.cruiseState.enabled and not autopark and not stock_aeb and das_long is not None:
+      cruise_speed = CS.out.vCruise
+      current_speed = CS.out.vEgo * CV.MS_TO_KPH
+      stock_accel = float(das_long["DAS_velocityProfile_accelFwd_t0"])
+      kick_ass_active = (settings.kick_ass and not CC_SP.leadOne.status and cruise_speed >= 80.0 and
+                         cruise_speed - 20.0 < current_speed < cruise_speed and
+                         -0.8 < stock_accel <= 0.0 and CS.comma2B9Accel > stock_accel and CS.comma2B9Accel > 0.0)
+
       long_counter = int(das_long["DAS_longControlCounter"])
       if long_counter != self.das_long_control_counter_last:
-        can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long, cap, self.jerk_limits))
+        das_long_to_send = dict(das_long)
+        if kick_ass_active:
+          das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.096, CS.comma2B9Accel)
+        can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, cap, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
     else:
       self.das_long_control_counter_last = None
+    CS.kickAssActive = kick_ass_active
 
     # Alpha Long always wins and sends sunnypilot 0x2B9. Otherwise Bridge Long
     # processes stock 0x2B9 only while cruise is active. With both off, stock
