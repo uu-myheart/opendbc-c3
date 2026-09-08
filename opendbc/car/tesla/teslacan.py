@@ -55,6 +55,7 @@ class TeslaCAN:
   def create_longitudinal_bridge(self, stock_control, accel_max_limit):
     values = dict(stock_control)
     values.pop("DAS_controlChecksum", None)
+    # None 表示近跟低速不套动态上限，原车加速度原样发出
     if accel_max_limit is not None:
       accel_max = min(float(values["DAS_accelMax"]), accel_max_limit)
       values["DAS_accelMax"] = accel_max
@@ -62,7 +63,10 @@ class TeslaCAN:
     return self.packer.make_can_msg("DAS_control", CANBUS.party, values)
 
   def create_longitudinal_209_bridge(self, stock_control, accel_max_limit, jerk_limits=None):
-    accel_fwd_t0 = min(float(stock_control["DAS_velocityProfile_accelFwd_t0"]), accel_max_limit)
+    accel_fwd_t0 = float(stock_control["DAS_velocityProfile_accelFwd_t0"])
+    # None 表示近跟低速不套动态上限，原车加速度原样发出
+    if accel_max_limit is not None:
+      accel_fwd_t0 = min(accel_fwd_t0, accel_max_limit)
     accel_fwd_t0 = math.floor(((accel_fwd_t0 + 0.216) / 0.012) + 1e-9) * 0.012 - 0.216
     jerk_t0t1 = float(stock_control["DAS_velocityProfile_jerkFwd_t0t1"])
     jerk_t1t2 = float(stock_control["DAS_velocityProfile_jerkFwd_t1t2"])

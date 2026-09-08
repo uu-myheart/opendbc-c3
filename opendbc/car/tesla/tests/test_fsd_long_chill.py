@@ -41,7 +41,7 @@ def make_cs(v_ego=20.0, cruise_enabled=True, stock_aeb=False, acc_max=2.0, acc_m
       "DAS_jerkMin": -1.0,
       "DAS_jerkMax": 1.0,
     },
-    das_long_control={
+    das_long_control=None if long_stack != 3 else {
       "DAS_longControlStack": long_stack,
       "DAS_longControlCounter": long_counter,
       "DAS_gearRequest": 0,
@@ -72,12 +72,20 @@ def make_cc(accel=0.0, long_active=False, cancel=False):
   )
 
 
+def make_cc_sp(lead_status=False, lead_drel=100.0):
+  return SimpleNamespace(
+    cancelFsdAutoTurnSignal=False,
+    kickAssNavigationBlocked=False,
+    leadOne=SimpleNamespace(status=lead_status, dRel=lead_drel),
+  )
+
+
 class TestFsdLongChill(unittest.TestCase):
   def setUp(self):
     self.CP = CarInterface.get_non_essential_params("TESLA_MODEL_Y")
     self.dbc_names = {Bus.party: DBC[self.CP.carFingerprint][Bus.party]}
 
-  def controller(self, long_chill=True, alpha_long=True, jerk_limit=False, jerk_min=-3.0, jerk_max=3.0):
+  def controller(self, long_chill=True, alpha_long=True, jerk_limit=False, jerk_min=-3.0, jerk_max=3.0, catch_up=False):
     CP_SP = structs.CarParamsSP()
     if long_chill:
       CP_SP.flags |= int(TeslaFlagsSP.FSD_LONG_CHILL)
@@ -94,6 +102,7 @@ class TestFsdLongChill(unittest.TestCase):
       "TeslaFsdJerkLimit": jerk_limit,
       "TeslaFsdJerkMin": str(jerk_min),
       "TeslaFsdJerkMax": str(jerk_max),
+      "TeslaCatchUp": catch_up,
     }
     cc._params = SimpleNamespace(
       get_bool=lambda key: bool(values.get(key, False)),
@@ -245,6 +254,44 @@ class TestFsdLongChill(unittest.TestCase):
       CS = make_cs(autopark=True)
       _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
       self.assertEqual(self._long_addrs(sends), [])
+
+  def test_close_follow_low_speed_skips_dynamic_cap(self):
+    from opendbc.car.tesla.values import CarControllerParams
+    cc = self.controller(True, alpha_long=True, catch_up=True)
+    CS = make_cs(v_ego=8.0)
+    curve = cc._get_fsd_long_chill_accel_max(CS.out.vEgo)
+    self.assertLess(curve, CarControllerParams.ACCEL_MAX)
+
+    _actuators, sends = cc.update(
+      make_cc(accel=2.4, long_active=True), make_cc_sp(True, 20.0), CS, 0)
+    actual = self._msg(sends, 0x2B9)
+    expected = cc.tesla_can.create_longitudinal_command(4, CarControllerParams.ACCEL_MAX, 0, CS.out.vEgo, True)
+    self.assertEqual(actual, expected)
+    self.assertNotEqual(actual, cc.tesla_can.create_longitudinal_command(4, curve, 0, CS.out.vEgo, True))
+
+  def test_accel_max_slews_down_after_leaving_unlimit_zone(self):
+    from opendbc.car.tesla.values import CarControllerParams
+    from opendbc.car import DT_CTRL
+    cc = self.controller(True, alpha_long=True, catch_up=True)
+    CS = make_cs(v_ego=8.0)
+    target = cc._get_fsd_long_chill_accel_max(CS.out.vEgo)
+    close = make_cc_sp(True, 20.0)
+    far = make_cc_sp(False, 40.0)
+
+    self.assertIsNone(cc._get_accel_max_limit(CS.out.vEgo, close))
+    first = cc._get_accel_max_limit(CS.out.vEgo, far)
+    self.assertAlmostEqual(first, CarControllerParams.ACCEL_MAX - CarController.ACCEL_MAX_SLEW_DOWN * DT_CTRL)
+    self.assertGreater(first, target)
+
+    while cc._accel_max_slew > target + 1e-9:
+      cc._get_accel_max_limit(CS.out.vEgo, far)
+    self.assertAlmostEqual(cc._accel_max_slew, target)
+
+  def test_catch_up_off_keeps_dynamic_cap_with_close_lead(self):
+    cc = self.controller(True, alpha_long=True, catch_up=False)
+    CS = make_cs(v_ego=8.0)
+    target = cc._get_fsd_long_chill_accel_max(CS.out.vEgo)
+    self.assertAlmostEqual(cc._get_accel_max_limit(CS.out.vEgo, make_cc_sp(True, 20.0)), target)
 
 
 if __name__ == "__main__":

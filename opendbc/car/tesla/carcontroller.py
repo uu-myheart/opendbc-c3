@@ -1,6 +1,6 @@
 import numpy as np
 from opendbc.can import CANPacker
-from opendbc.car import Bus
+from opendbc.car import Bus, DT_CTRL
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_steer_angle_limits_vm
 from opendbc.car.interfaces import CarControllerBase
@@ -24,11 +24,12 @@ def get_safety_CP():
 
 
 class TeslaSettings:
-  def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool, kick_ass: bool):
+  def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool, kick_ass: bool, catch_up: bool):
     self.bridge_lat = bridge_lat
     self.bridge_long = bridge_long
     self.alpha_long = alpha_long
     self.kick_ass = kick_ass
+    self.catch_up = catch_up  # Catch up 开关：开着才允许近跟低速不套动态上限
 
 
 class CarController(CarControllerBase):
@@ -36,6 +37,9 @@ class CarController(CarControllerBase):
   JERK_SIGNAL_MAX = 15.24
   JERK_LIMIT_DEFAULT_MIN = -3.0
   JERK_LIMIT_DEFAULT_MAX = 3.0
+  FOLLOW_UNLIMIT_DREL_M = 25.0  # 近跟不限制动态加速度：前车距离阈值 (m)
+  FOLLOW_UNLIMIT_SPEED_KPH = 35.0  # 近跟不限制动态加速度：车速阈值 (km/h)
+  ACCEL_MAX_SLEW_DOWN = 0.4  # 近跟不限制结束后，允许的最大加速度每秒最多下降这么多 (m/s^2)
 
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
@@ -50,7 +54,7 @@ class CarController(CarControllerBase):
     vehicle_packer = CANPacker("tesla_modely_das_bodycontrols")
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
-    self.settings = TeslaSettings(False, False, False, False)
+    self.settings = TeslaSettings(False, False, False, False, False)
     self.update_params(self._params)
     self.jerk_limits = self._load_209_jerk_limits()
 
@@ -63,6 +67,10 @@ class CarController(CarControllerBase):
     self.fsd_long_chill_accel_end = accel_end_units * 0.04 if accel_end_units else 0.68
     self.fsd_long_chill_speed_start = speed_start_units * 5.0
     self.fsd_long_chill_speed_end = max(speed_end_units * 5.0, self.fsd_long_chill_speed_start + 5.0)
+    # 上一帧是否处于「近跟低速、不套动态上限」
+    self._follow_unlimit_active = False
+    # 正在往曲线靠拢的允许最大加速度；None 表示当前没有在过渡
+    self._accel_max_slew = None
 
     # Vehicle model used for lateral limiting
     self.VM = VehicleModel(get_safety_CP())
@@ -74,6 +82,7 @@ class CarController(CarControllerBase):
         bool(self.CP_SP.flags & TeslaFlagsSP.FSD_LONG_CHILL),
         bool(self.CP.openpilotLongitudinalControl),
         False,
+        False,
       )
     else:
       settings = TeslaSettings(
@@ -81,6 +90,7 @@ class CarController(CarControllerBase):
         bool(params.get_bool("TeslaFsdLongChill")),
         bool(params.get_bool("AlphaLongitudinalEnabled")),
         bool(params.get_bool("TeslaKickAss")),
+        bool(params.get_bool("TeslaCatchUp")),
       )
     self.settings = settings
 
@@ -102,6 +112,7 @@ class CarController(CarControllerBase):
     return jerk_min, jerk_max
 
   def _get_fsd_long_chill_accel_max(self, v_ego):
+    """按当前车速插值得到动态加速度上限（曲线目标值）。"""
     speed_kph = v_ego * 3.6
     accel_max = np.interp(
       speed_kph,
@@ -109,6 +120,36 @@ class CarController(CarControllerBase):
       [self.fsd_long_chill_accel_start, self.fsd_long_chill_accel_end],
     )
     return np.floor((accel_max + 1e-9) / 0.04) * 0.04
+
+  def _close_follow_unlimit(self, CC_SP, v_ego):
+    """Catch up 打开时：25m 内有前车且车速 <= 35km/h，不套动态加速度上限。开关关着则始终限制。"""
+    if not self.settings.catch_up:
+      return False
+    lead = getattr(CC_SP, "leadOne", None)
+    if lead is None or not bool(getattr(lead, "status", False)):
+      return False
+    return float(getattr(lead, "dRel", 1e3)) < self.FOLLOW_UNLIMIT_DREL_M and (v_ego * 3.6) <= self.FOLLOW_UNLIMIT_SPEED_KPH
+
+  def _get_accel_max_limit(self, v_ego, CC_SP):
+    """这一帧允许的最大加速度。返回 None 表示不加动态上限；返回数字表示指令不能超过它。
+    刚从近跟不限制里出来时，从这个值慢慢降到当前车速对应的曲线，避免加速度突然被砍。"""
+    target = float(self._get_fsd_long_chill_accel_max(v_ego))
+    if self._close_follow_unlimit(CC_SP, v_ego):
+      self._follow_unlimit_active = True
+      self._accel_max_slew = None
+      return None
+
+    if self._follow_unlimit_active:
+      self._follow_unlimit_active = False
+      self._accel_max_slew = CarControllerParams.ACCEL_MAX
+    elif self._accel_max_slew is None:
+      self._accel_max_slew = target
+
+    if self._accel_max_slew > target:
+      self._accel_max_slew = max(target, self._accel_max_slew - self.ACCEL_MAX_SLEW_DOWN * DT_CTRL)
+    else:
+      self._accel_max_slew = target
+    return self._accel_max_slew
 
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
@@ -166,9 +207,10 @@ class CarController(CarControllerBase):
     alpha_long = settings.alpha_long
     bridge_long = settings.bridge_long
     bridge_stock_long = bridge_long and not alpha_long
-    cap = self._get_fsd_long_chill_accel_max(CS.out.vEgo)
+    # None：近跟低速，不套动态上限；有数字：Comma/Tesla 纵向都不能超过这个最大加速度
+    accel_max_limit = self._get_accel_max_limit(CS.out.vEgo, CC_SP)
 
-    accel_max = min(CarControllerParams.ACCEL_MAX, cap)
+    accel_max = CarControllerParams.ACCEL_MAX if accel_max_limit is None else min(CarControllerParams.ACCEL_MAX, accel_max_limit)
     accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, accel_max)) if CC.longActive else 0.0
     CS.comma2B9Accel = accel
     CS.comma2B9Speed = min(max(CS.out.vEgo + accel, 0.0) * CV.MS_TO_KPH, 400.0)
@@ -191,7 +233,7 @@ class CarController(CarControllerBase):
         das_long_to_send = dict(das_long)
         if kick_ass_active:
           das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.096, CS.comma2B9Accel)
-        can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, cap, self.jerk_limits))
+        can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, accel_max_limit, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
     else:
       self.das_long_control_counter_last = None
@@ -210,7 +252,7 @@ class CarController(CarControllerBase):
       if not autopark and not stock_aeb:
         stock_counter = int(CS.das_control["DAS_controlCounter"])
         if stock_counter != self.das_control_counter_last:
-          can_sends.append(self.tesla_can.create_longitudinal_bridge(CS.das_control, cap))
+          can_sends.append(self.tesla_can.create_longitudinal_bridge(CS.das_control, accel_max_limit))
           self.das_control_counter_last = stock_counter
       else:
         self.das_control_counter_last = None
