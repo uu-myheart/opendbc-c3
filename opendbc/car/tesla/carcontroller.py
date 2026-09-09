@@ -40,6 +40,7 @@ class CarController(CarControllerBase):
   FOLLOW_UNLIMIT_DREL_M = 25.0  # 近跟不限制动态加速度：前车距离阈值 (m)
   FOLLOW_UNLIMIT_SPEED_KPH = 35.0  # 近跟不限制动态加速度：车速阈值 (km/h)
   ACCEL_MAX_SLEW_DOWN = 0.4  # 近跟不限制结束后，允许的最大加速度每秒最多下降这么多 (m/s^2)
+  KICK_ASS_MAX_STEER_DEG = 10.0  # Kick Ass 方向盘转角硬限，超过正负该值不触发
 
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
@@ -226,13 +227,14 @@ class CarController(CarControllerBase):
       kick_ass_active = (settings.kick_ass and not CC_SP.kickAssNavigationBlocked and
                          not CC_SP.leadOne.status and cruise_speed >= 74.0 and
                          cruise_speed - 20.0 < current_speed < cruise_speed and
+                         abs(CS.out.steeringAngleDeg) <= self.KICK_ASS_MAX_STEER_DEG and
                          -0.6 < stock_accel <= 0.0 and CS.comma2B9Accel > stock_accel and CS.comma2B9Accel > 0.0)
 
       long_counter = int(das_long["DAS_longControlCounter"])
       if long_counter != self.das_long_control_counter_last:
         das_long_to_send = dict(das_long)
         if kick_ass_active:
-          das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.096, CS.comma2B9Accel)
+          das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.12, CS.comma2B9Accel)
         can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, accel_max_limit, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
     else:

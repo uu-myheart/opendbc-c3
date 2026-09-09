@@ -20,11 +20,12 @@ class Actuators:
 
 def make_cs(v_ego=20.0, cruise_enabled=True, stock_aeb=False, acc_max=2.0, acc_min=-1.0,
             counter=3, long_stack=3, long_counter=2, accel_fwd=1.5,
-            jerk_t0t1=0.0, jerk_t1t2=0.0, autopark=False):
+            jerk_t0t1=0.0, jerk_t1t2=0.0, autopark=False, steer_angle=0.0, v_cruise=0.0):
   out = structs.CarState()
   out.vEgo = v_ego
   out.vEgoRaw = v_ego
-  out.steeringAngleDeg = 0.0
+  out.vCruise = v_cruise
+  out.steeringAngleDeg = steer_angle
   out.steeringTorque = 0.0
   out.cruiseState.enabled = cruise_enabled
   out.stockAeb = stock_aeb
@@ -85,7 +86,8 @@ class TestFsdLongChill(unittest.TestCase):
     self.CP = CarInterface.get_non_essential_params("TESLA_MODEL_Y")
     self.dbc_names = {Bus.party: DBC[self.CP.carFingerprint][Bus.party]}
 
-  def controller(self, long_chill=True, alpha_long=True, jerk_limit=False, jerk_min=-3.0, jerk_max=3.0, catch_up=False):
+  def controller(self, long_chill=True, alpha_long=True, jerk_limit=False, jerk_min=-3.0, jerk_max=3.0,
+                 catch_up=False, kick_ass=False):
     CP_SP = structs.CarParamsSP()
     if long_chill:
       CP_SP.flags |= int(TeslaFlagsSP.FSD_LONG_CHILL)
@@ -103,6 +105,7 @@ class TestFsdLongChill(unittest.TestCase):
       "TeslaFsdJerkMin": str(jerk_min),
       "TeslaFsdJerkMax": str(jerk_max),
       "TeslaCatchUp": catch_up,
+      "TeslaKickAss": kick_ass,
     }
     cc._params = SimpleNamespace(
       get_bool=lambda key: bool(values.get(key, False)),
@@ -292,6 +295,21 @@ class TestFsdLongChill(unittest.TestCase):
     CS = make_cs(v_ego=8.0)
     target = cc._get_fsd_long_chill_accel_max(CS.out.vEgo)
     self.assertAlmostEqual(cc._get_accel_max_limit(CS.out.vEgo, make_cc_sp(True, 20.0)), target)
+
+  def _kick_ass_update(self, steer_angle):
+    cc = self.controller(True, alpha_long=False, kick_ass=True)
+    CS = make_cs(v_ego=25.0, accel_fwd=-0.24, steer_angle=steer_angle, v_cruise=100.0)
+    _actuators, _sends = cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(), CS, 0)
+    return CS.kickAssActive
+
+  def test_kick_ass_allows_steer_at_limit(self):
+    self.assertTrue(self._kick_ass_update(0.0))
+    self.assertTrue(self._kick_ass_update(10.0))
+    self.assertTrue(self._kick_ass_update(-10.0))
+
+  def test_kick_ass_blocks_steer_beyond_limit(self):
+    self.assertFalse(self._kick_ass_update(10.1))
+    self.assertFalse(self._kick_ass_update(-10.1))
 
 
 if __name__ == "__main__":
