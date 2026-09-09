@@ -38,7 +38,7 @@ class CarController(CarControllerBase):
   JERK_LIMIT_DEFAULT_MIN = -3.0
   JERK_LIMIT_DEFAULT_MAX = 3.0
   FOLLOW_UNLIMIT_DREL_M = 25.0  # 近跟不限制动态加速度：前车距离阈值 (m)
-  FOLLOW_UNLIMIT_SPEED_KPH = 35.0  # 近跟不限制动态加速度：车速阈值 (km/h)
+  FOLLOW_UNLIMIT_SPEED_KPH = 45.0  # 近跟不限制动态加速度：车速阈值 (km/h)
   ACCEL_MAX_SLEW_DOWN = 0.4  # 近跟不限制结束后，允许的最大加速度每秒最多下降这么多 (m/s^2)
   KICK_ASS_MAX_STEER_DEG = 10.0  # Kick Ass 方向盘转角硬限，超过正负该值不触发
 
@@ -234,7 +234,7 @@ class CarController(CarControllerBase):
       if long_counter != self.das_long_control_counter_last:
         das_long_to_send = dict(das_long)
         if kick_ass_active:
-          das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.12, CS.comma2B9Accel)
+          das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.096, CS.comma2B9Accel)
         can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, accel_max_limit, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
     else:
