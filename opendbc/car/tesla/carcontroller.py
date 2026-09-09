@@ -238,6 +238,7 @@ class CarController(CarControllerBase):
     else:
       self.das_long_control_counter_last = None
     CS.kickAssActive = kick_ass_active
+    CS.catchUpActive = accel_max_limit is None
 
     # Alpha Long always wins and sends sunnypilot 0x2B9. Otherwise Bridge Long
     # processes stock 0x2B9 only while cruise is active. With both off, stock
