@@ -73,11 +73,11 @@ def make_cc(accel=0.0, long_active=False, cancel=False):
   )
 
 
-def make_cc_sp(lead_status=False, lead_drel=100.0):
+def make_cc_sp(lead_status=False, lead_drel=100.0, v_lead=0.0):
   return SimpleNamespace(
     cancelFsdAutoTurnSignal=False,
     kickAssNavigationBlocked=False,
-    leadOne=SimpleNamespace(status=lead_status, dRel=lead_drel),
+    leadOne=SimpleNamespace(status=lead_status, dRel=lead_drel, vLead=v_lead),
   )
 
 
@@ -313,11 +313,11 @@ class TestFsdLongChill(unittest.TestCase):
     self.assertFalse(self._kick_ass_update(-10.1))
 
   def _keep_close_update(self, v_ego=0.0, accel_fwd=0.0, lead_status=True, drel=10.0, accel=0.5, long_active=True,
-                         keep_close=True):
+                         keep_close=True, v_lead=1.0, steer_angle=0.0):
     cc = self.controller(True, alpha_long=False, keep_close=keep_close)
-    CS = make_cs(v_ego=v_ego, accel_fwd=accel_fwd)
+    CS = make_cs(v_ego=v_ego, accel_fwd=accel_fwd, steer_angle=steer_angle)
     _actuators, sends = cc.update(
-      make_cc(accel=accel, long_active=long_active), make_cc_sp(lead_status, drel), CS, 0)
+      make_cc(accel=accel, long_active=long_active), make_cc_sp(lead_status, drel, v_lead), CS, 0)
     return CS.keepCloseActive, sends, CS, cc
 
   def _209_accel(self, sends):
@@ -345,11 +345,15 @@ class TestFsdLongChill(unittest.TestCase):
     self.assertFalse(active)
     active, _, _, _ = self._keep_close_update(keep_close=False)
     self.assertFalse(active)
+    active, _, _, _ = self._keep_close_update(v_lead=0.0)
+    self.assertFalse(active)
+    active, _, _, _ = self._keep_close_update(steer_angle=20.1)
+    self.assertFalse(active)
 
   def test_keep_close_stays_on_until_speed_or_stock_or_lead_exit(self):
     cc = self.controller(True, alpha_long=False, keep_close=True)
     CS = make_cs(v_ego=0.0, accel_fwd=0.0)
-    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0, 1.0), CS, 0)
     self.assertTrue(CS.keepCloseActive)
 
     CS = make_cs(v_ego=2.0, accel_fwd=0.2)
@@ -363,7 +367,7 @@ class TestFsdLongChill(unittest.TestCase):
   def test_keep_close_exits_when_stock_accel_reaches_comma(self):
     cc = self.controller(True, alpha_long=False, keep_close=True)
     CS = make_cs(v_ego=0.0, accel_fwd=0.0)
-    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0, 1.0), CS, 0)
     self.assertTrue(CS.keepCloseActive)
     CS = make_cs(v_ego=1.0, accel_fwd=0.6)
     cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
@@ -372,7 +376,7 @@ class TestFsdLongChill(unittest.TestCase):
   def test_keep_close_exits_when_lead_one_gone(self):
     cc = self.controller(True, alpha_long=False, keep_close=True)
     CS = make_cs(v_ego=0.0, accel_fwd=0.0)
-    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0, 1.0), CS, 0)
     self.assertTrue(CS.keepCloseActive)
     CS = make_cs(v_ego=1.0, accel_fwd=0.0)
     cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(False, 10.0), CS, 0)
@@ -388,10 +392,10 @@ class TestFsdLongChill(unittest.TestCase):
   def test_keep_close_stop_does_not_enter_while_start_active(self):
     cc = self.controller(True, alpha_long=False, keep_close=True)
     CS = make_cs(v_ego=0.0, accel_fwd=0.0)
-    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0, 1.0), CS, 0)
     self.assertTrue(CS.keepCloseActive)
     CS = make_cs(v_ego=2.0, accel_fwd=-1.2)
-    cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(True, 10.0, 1.0), CS, 0)
     self.assertTrue(CS.keepCloseActive)
     self.assertFalse(CS.keepCloseStopActive)
 
