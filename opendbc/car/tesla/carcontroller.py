@@ -272,7 +272,7 @@ class CarController(CarControllerBase):
                          not CC_SP.leadOne.status and cruise_speed >= 74.0 and
                          cruise_speed - 20.0 < current_speed < cruise_speed and
                          abs(CS.out.steeringAngleDeg) <= self.KICK_ASS_MAX_STEER_DEG and
-                         -0.6 < stock_accel <= 0.0 and CS.comma2B9Accel > stock_accel and CS.comma2B9Accel > 0.0)
+                         -0.4 < stock_accel <= 0.0 and CS.comma2B9Accel > stock_accel and CS.comma2B9Accel > 0.0)
 
       long_counter = int(das_long["DAS_longControlCounter"])
       if long_counter != self.das_long_control_counter_last:
