@@ -43,9 +43,9 @@ class CarController(CarControllerBase):
   FOLLOW_UNLIMIT_SPEED_KPH = 60.0  # 近跟不限制动态加速度：车速阈值 (km/h)
   ACCEL_MAX_SLEW_DOWN = 0.6  # 近跟不限制结束后，允许的最大加速度每秒最多下降这么多 (m/s^2)
   KICK_ASS_MAX_STEER_DEG = 10.0  # Kick Ass 方向盘转角硬限，超过正负该值不触发
-  KEEP_CLOSE_DREL_M = 15.0  # Keep Close 进入：前车距离必须小于该值 (m)
-  KEEP_CLOSE_SPEED_KPH = 5.0  # Keep Close 进入：自车速度必须小于该值 (km/h)
-  KEEP_CLOSE_EXIT_SPEED_KPH = 10.0  # Keep Close 退出：自车速度达到该值则交还 Tesla (km/h)
+  KEEP_CLOSE_DREL_M = 15.0  # Keep Close / Keep Close Stop 进入：前车距离必须小于该值 (m)
+  KEEP_CLOSE_EXIT_SPEED_KPH = 10.0  # Keep Close 退出：>=该值交还；Keep Close Stop 进入 <=该值、退出 >该值 (km/h)
+  KEEP_CLOSE_STOP_EXIT_LOW_KPH = 2.0  # Keep Close Stop 退出：车速降到该值及以下则交还 Tesla (km/h)
 
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
@@ -75,7 +75,8 @@ class CarController(CarControllerBase):
     self.fsd_long_chill_speed_end = max(speed_end_units * 5.0, self.fsd_long_chill_speed_start + 5.0)
     # 上一帧是否处于「近跟低速、不套动态上限」
     self._follow_unlimit_active = False
-    self._keep_close_active = False  # Keep Close 开=Comma 写 209；关=转发 Tesla。进入后保持，直到退出条件
+    self._keep_close_active = False  # Keep Close Start：开=Comma 写 209；关=转发 Tesla。进入后保持，直到退出条件
+    self._keep_close_stop_active = False  # Keep Close Stop：跟停时 Comma 写 209，与 Start 互斥
     # 正在往曲线靠拢的允许最大加速度；None 表示当前没有在过渡
     self._accel_max_slew = None
 
@@ -229,6 +230,7 @@ class CarController(CarControllerBase):
     das_long = getattr(CS, "das_long_control", None)
     kick_ass_active = False
     keep_close_active = False
+    keep_close_stop_active = False
     if bridge_stock_long and CS.out.cruiseState.enabled and not autopark and not stock_aeb and das_long is not None:
       cruise_speed = CS.out.vCruise
       current_speed = CS.out.vEgo * CV.MS_TO_KPH
@@ -243,11 +245,24 @@ class CarController(CarControllerBase):
           self._keep_close_active = False
       elif (settings.keep_close and has_lead and
             float(getattr(lead, "dRel", 1e3)) < self.KEEP_CLOSE_DREL_M and
-            current_speed < self.KEEP_CLOSE_SPEED_KPH and
+            current_speed == 0.0 and
             CS.comma2B9Accel > 0.0 and stock_accel == 0.0):
-        # 进入：开关开、leadOne 在 15m 内、车速<5km/h、Comma 要加油、Tesla 加速度为 0
+        # 进入：开关开、leadOne 在 15m 内、车速为 0、Comma 要加油、Tesla 加速度为 0
         self._keep_close_active = True
       keep_close_active = self._keep_close_active
+      # Keep Close Stop：Keep Close Start 未激活时才能进入；开着只看退出
+      if self._keep_close_stop_active:
+        # 退出：开关关 / 没 leadOne / 车速<=2 或 >10 / Tesla 加速度 > Comma
+        if (not settings.keep_close or not has_lead or current_speed <= self.KEEP_CLOSE_STOP_EXIT_LOW_KPH or
+            current_speed > self.KEEP_CLOSE_EXIT_SPEED_KPH or stock_accel > CS.comma2B9Accel):
+          self._keep_close_stop_active = False
+      elif (settings.keep_close and not keep_close_active and has_lead and
+            float(getattr(lead, "dRel", 1e3)) < self.KEEP_CLOSE_DREL_M and
+            0.0 < current_speed <= self.KEEP_CLOSE_EXIT_SPEED_KPH and
+            stock_accel < CS.comma2B9Accel):
+        # 进入：开关开、Start 未激活、leadOne 在 15m 内、0<车速<=10、Tesla 加速度 < Comma
+        self._keep_close_stop_active = True
+      keep_close_stop_active = self._keep_close_stop_active
       kick_ass_active = (settings.kick_ass and not CC_SP.kickAssNavigationBlocked and
                          not CC_SP.leadOne.status and cruise_speed >= 74.0 and
                          cruise_speed - 20.0 < current_speed < cruise_speed and
@@ -257,7 +272,7 @@ class CarController(CarControllerBase):
       long_counter = int(das_long["DAS_longControlCounter"])
       if long_counter != self.das_long_control_counter_last:
         das_long_to_send = dict(das_long)
-        if keep_close_active:
+        if keep_close_active or keep_close_stop_active:
           # 停车时 Tesla 目标速度常为 0，只写加速度 APS 仍可能不走，所以加速度和目标速度一起用 Comma
           das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = CS.comma2B9Accel
           das_long_to_send["DAS_velocityProfile_futureTargetSpeedFwd"] = CS.comma2B9Speed
@@ -270,6 +285,7 @@ class CarController(CarControllerBase):
     CS.kickAssActive = kick_ass_active
     CS.catchUpActive = accel_max_limit is None
     CS.keepCloseActive = keep_close_active
+    CS.keepCloseStopActive = keep_close_stop_active
 
     # Alpha Long always wins and sends sunnypilot 0x2B9. Otherwise Bridge Long
     # processes stock 0x2B9 only while cruise is active. With both off, stock

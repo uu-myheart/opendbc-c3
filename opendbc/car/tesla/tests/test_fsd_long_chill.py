@@ -312,7 +312,7 @@ class TestFsdLongChill(unittest.TestCase):
     self.assertFalse(self._kick_ass_update(10.1))
     self.assertFalse(self._kick_ass_update(-10.1))
 
-  def _keep_close_update(self, v_ego=1.0, accel_fwd=0.0, lead_status=True, drel=10.0, accel=0.5, long_active=True,
+  def _keep_close_update(self, v_ego=0.0, accel_fwd=0.0, lead_status=True, drel=10.0, accel=0.5, long_active=True,
                          keep_close=True):
     cc = self.controller(True, alpha_long=False, keep_close=keep_close)
     CS = make_cs(v_ego=v_ego, accel_fwd=accel_fwd)
@@ -348,7 +348,7 @@ class TestFsdLongChill(unittest.TestCase):
 
   def test_keep_close_stays_on_until_speed_or_stock_or_lead_exit(self):
     cc = self.controller(True, alpha_long=False, keep_close=True)
-    CS = make_cs(v_ego=1.0, accel_fwd=0.0)
+    CS = make_cs(v_ego=0.0, accel_fwd=0.0)
     cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
     self.assertTrue(CS.keepCloseActive)
 
@@ -362,7 +362,7 @@ class TestFsdLongChill(unittest.TestCase):
 
   def test_keep_close_exits_when_stock_accel_reaches_comma(self):
     cc = self.controller(True, alpha_long=False, keep_close=True)
-    CS = make_cs(v_ego=1.0, accel_fwd=0.0)
+    CS = make_cs(v_ego=0.0, accel_fwd=0.0)
     cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
     self.assertTrue(CS.keepCloseActive)
     CS = make_cs(v_ego=1.0, accel_fwd=0.6)
@@ -371,12 +371,60 @@ class TestFsdLongChill(unittest.TestCase):
 
   def test_keep_close_exits_when_lead_one_gone(self):
     cc = self.controller(True, alpha_long=False, keep_close=True)
-    CS = make_cs(v_ego=1.0, accel_fwd=0.0)
+    CS = make_cs(v_ego=0.0, accel_fwd=0.0)
     cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
     self.assertTrue(CS.keepCloseActive)
     CS = make_cs(v_ego=1.0, accel_fwd=0.0)
     cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(False, 10.0), CS, 0)
     self.assertFalse(CS.keepCloseActive)
+
+  def test_keep_close_stop_enters_when_tesla_braking_more(self):
+    cc = self.controller(True, alpha_long=False, keep_close=True)
+    CS = make_cs(v_ego=2.0, accel_fwd=-1.2)
+    cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertFalse(CS.keepCloseActive)
+    self.assertTrue(CS.keepCloseStopActive)
+
+  def test_keep_close_stop_does_not_enter_while_start_active(self):
+    cc = self.controller(True, alpha_long=False, keep_close=True)
+    CS = make_cs(v_ego=0.0, accel_fwd=0.0)
+    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertTrue(CS.keepCloseActive)
+    CS = make_cs(v_ego=2.0, accel_fwd=-1.2)
+    cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertTrue(CS.keepCloseActive)
+    self.assertFalse(CS.keepCloseStopActive)
+
+  def test_keep_close_stop_exits_at_low_speed_or_tesla_or_lead(self):
+    cc = self.controller(True, alpha_long=False, keep_close=True)
+    CS = make_cs(v_ego=2.0, accel_fwd=-1.2)
+    cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertTrue(CS.keepCloseStopActive)
+
+    CS = make_cs(v_ego=0.5, accel_fwd=-1.2)
+    cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertFalse(CS.keepCloseStopActive)
+
+    CS = make_cs(v_ego=2.0, accel_fwd=-1.2)
+    cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertTrue(CS.keepCloseStopActive)
+    CS = make_cs(v_ego=2.0, accel_fwd=0.0)
+    cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertFalse(CS.keepCloseStopActive)
+
+    CS = make_cs(v_ego=2.0, accel_fwd=-1.2)
+    cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertTrue(CS.keepCloseStopActive)
+    CS = make_cs(v_ego=2.0, accel_fwd=-1.2)
+    cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(False, 10.0), CS, 0)
+    self.assertFalse(CS.keepCloseStopActive)
+
+    CS = make_cs(v_ego=2.0, accel_fwd=-1.2)
+    cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertTrue(CS.keepCloseStopActive)
+    CS = make_cs(v_ego=3.0, accel_fwd=-1.2)
+    cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertFalse(CS.keepCloseStopActive)
 
 
 if __name__ == "__main__":
