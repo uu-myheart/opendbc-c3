@@ -39,7 +39,7 @@ class CarController(CarControllerBase):
   JERK_LIMIT_DEFAULT_MAX = 3.0
   FOLLOW_UNLIMIT_DREL_M = 35.0  # 近跟不限制动态加速度：前车距离阈值 (m)
   FOLLOW_UNLIMIT_SPEED_KPH = 60.0  # 近跟不限制动态加速度：车速阈值 (km/h)
-  ACCEL_MAX_SLEW_DOWN = 0.4  # 近跟不限制结束后，允许的最大加速度每秒最多下降这么多 (m/s^2)
+  ACCEL_MAX_SLEW_DOWN = 0.6  # 近跟不限制结束后，允许的最大加速度每秒最多下降这么多 (m/s^2)
   KICK_ASS_MAX_STEER_DEG = 10.0  # Kick Ass 方向盘转角硬限，超过正负该值不触发
 
   def __init__(self, dbc_names, CP, CP_SP):
