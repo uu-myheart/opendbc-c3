@@ -31,7 +31,7 @@ class TeslaSettings:
     self.alpha_long = alpha_long
     self.kick_ass = kick_ass
     self.catch_up = catch_up  # Catch up 开关：开着才允许近跟低速不套动态上限
-    self.keep_close = keep_close
+    self.keep_close = keep_close  # Keep Close 开关：开着才允许低速贴前车时用 Comma 写 209
 
 
 class CarController(CarControllerBase):
@@ -43,9 +43,9 @@ class CarController(CarControllerBase):
   FOLLOW_UNLIMIT_SPEED_KPH = 60.0  # 近跟不限制动态加速度：车速阈值 (km/h)
   ACCEL_MAX_SLEW_DOWN = 0.6  # 近跟不限制结束后，允许的最大加速度每秒最多下降这么多 (m/s^2)
   KICK_ASS_MAX_STEER_DEG = 10.0  # Kick Ass 方向盘转角硬限，超过正负该值不触发
-  KEEP_CLOSE_DREL_M = 15.0
-  KEEP_CLOSE_SPEED_KPH = 5.0
-  KEEP_CLOSE_EXIT_SPEED_KPH = 10.0
+  KEEP_CLOSE_DREL_M = 15.0  # Keep Close 进入：前车距离必须小于该值 (m)
+  KEEP_CLOSE_SPEED_KPH = 5.0  # Keep Close 进入：自车速度必须小于该值 (km/h)
+  KEEP_CLOSE_EXIT_SPEED_KPH = 10.0  # Keep Close 退出：自车速度达到该值则交还 Tesla (km/h)
 
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
@@ -75,7 +75,7 @@ class CarController(CarControllerBase):
     self.fsd_long_chill_speed_end = max(speed_end_units * 5.0, self.fsd_long_chill_speed_start + 5.0)
     # 上一帧是否处于「近跟低速、不套动态上限」
     self._follow_unlimit_active = False
-    self._keep_close_active = False
+    self._keep_close_active = False  # Keep Close 开=Comma 写 209；关=转发 Tesla。进入后保持，直到退出条件
     # 正在往曲线靠拢的允许最大加速度；None 表示当前没有在过渡
     self._accel_max_slew = None
 
@@ -235,7 +235,9 @@ class CarController(CarControllerBase):
       stock_accel = float(das_long["DAS_velocityProfile_accelFwd_t0"])
       lead = getattr(CC_SP, "leadOne", None)
       has_lead = lead is not None and bool(getattr(lead, "status", False))
+      # Keep Close 两态：开着只看退出，关着只看进入；退出后不平滑，209 立刻转发 Tesla
       if self._keep_close_active:
+        # 退出：开关关掉 / 没有 leadOne / 车速>=10km/h / Tesla 加速度已经 >= Comma
         if (not settings.keep_close or not has_lead or current_speed >= self.KEEP_CLOSE_EXIT_SPEED_KPH or
             stock_accel >= CS.comma2B9Accel):
           self._keep_close_active = False
@@ -243,6 +245,7 @@ class CarController(CarControllerBase):
             float(getattr(lead, "dRel", 1e3)) < self.KEEP_CLOSE_DREL_M and
             current_speed < self.KEEP_CLOSE_SPEED_KPH and
             CS.comma2B9Accel > 0.0 and stock_accel == 0.0):
+        # 进入：开关开、leadOne 在 15m 内、车速<5km/h、Comma 要加油、Tesla 加速度为 0
         self._keep_close_active = True
       keep_close_active = self._keep_close_active
       kick_ass_active = (settings.kick_ass and not CC_SP.kickAssNavigationBlocked and
@@ -255,6 +258,7 @@ class CarController(CarControllerBase):
       if long_counter != self.das_long_control_counter_last:
         das_long_to_send = dict(das_long)
         if keep_close_active:
+          # 停车时 Tesla 目标速度常为 0，只写加速度 APS 仍可能不走，所以加速度和目标速度一起用 Comma
           das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = CS.comma2B9Accel
           das_long_to_send["DAS_velocityProfile_futureTargetSpeedFwd"] = CS.comma2B9Speed
         elif kick_ass_active:
