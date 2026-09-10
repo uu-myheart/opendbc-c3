@@ -311,6 +311,37 @@ class TestFsdLongChill(unittest.TestCase):
     self.assertFalse(self._kick_ass_update(10.1))
     self.assertFalse(self._kick_ass_update(-10.1))
 
+  def _keep_close_update(self, v_ego=1.0, accel_fwd=0.0, lead_status=True, drel=10.0, accel=0.5, long_active=True):
+    cc = self.controller(True, alpha_long=False)
+    CS = make_cs(v_ego=v_ego, accel_fwd=accel_fwd)
+    _actuators, sends = cc.update(
+      make_cc(accel=accel, long_active=long_active), make_cc_sp(lead_status, drel), CS, 0)
+    return CS.keepCloseActive, sends, CS, cc
+
+  def _209_accel(self, sends):
+    addr, dat, bus = self._msg(sends, 0x209)
+    parser = CANParser(self.dbc_names[Bus.party], [("DAS_longControl", 0)], CANBUS.party)
+    parser.update((1, [(addr, dat, bus)]))
+    return parser.vl["DAS_longControl"]["DAS_velocityProfile_accelFwd_t0"]
+
+  def test_keep_close_writes_comma_accel_when_active(self):
+    active, sends, CS, _cc = self._keep_close_update()
+    self.assertTrue(active)
+    self.assertAlmostEqual(self._209_accel(sends), CS.comma2B9Accel, delta=0.02)
+    self.assertGreater(CS.comma2B9Accel, 0.0)
+
+  def test_keep_close_inactive_without_lead_or_when_stock_accel_nonzero(self):
+    active, _, _, _ = self._keep_close_update(lead_status=False)
+    self.assertFalse(active)
+    active, _, _, _ = self._keep_close_update(accel_fwd=0.12)
+    self.assertFalse(active)
+    active, _, _, _ = self._keep_close_update(drel=15.0)
+    self.assertFalse(active)
+    active, _, _, _ = self._keep_close_update(v_ego=2.0)
+    self.assertFalse(active)
+    active, _, _, _ = self._keep_close_update(long_active=False)
+    self.assertFalse(active)
+
 
 if __name__ == "__main__":
   unittest.main()

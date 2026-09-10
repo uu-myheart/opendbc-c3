@@ -41,6 +41,8 @@ class CarController(CarControllerBase):
   FOLLOW_UNLIMIT_SPEED_KPH = 60.0  # 近跟不限制动态加速度：车速阈值 (km/h)
   ACCEL_MAX_SLEW_DOWN = 0.6  # 近跟不限制结束后，允许的最大加速度每秒最多下降这么多 (m/s^2)
   KICK_ASS_MAX_STEER_DEG = 10.0  # Kick Ass 方向盘转角硬限，超过正负该值不触发
+  KEEP_CLOSE_DREL_M = 15.0
+  KEEP_CLOSE_SPEED_KPH = 5.0
 
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
@@ -220,10 +222,16 @@ class CarController(CarControllerBase):
     # longitudinal is selected and cruise is active.
     das_long = getattr(CS, "das_long_control", None)
     kick_ass_active = False
+    keep_close_active = False
     if bridge_stock_long and CS.out.cruiseState.enabled and not autopark and not stock_aeb and das_long is not None:
       cruise_speed = CS.out.vCruise
       current_speed = CS.out.vEgo * CV.MS_TO_KPH
       stock_accel = float(das_long["DAS_velocityProfile_accelFwd_t0"])
+      lead = getattr(CC_SP, "leadOne", None)
+      keep_close_active = (lead is not None and bool(getattr(lead, "status", False)) and
+                           float(getattr(lead, "dRel", 1e3)) < self.KEEP_CLOSE_DREL_M and
+                           current_speed < self.KEEP_CLOSE_SPEED_KPH and
+                           CS.comma2B9Accel > 0.0 and stock_accel == 0.0)
       kick_ass_active = (settings.kick_ass and not CC_SP.kickAssNavigationBlocked and
                          not CC_SP.leadOne.status and cruise_speed >= 74.0 and
                          cruise_speed - 20.0 < current_speed < cruise_speed and
@@ -233,7 +241,9 @@ class CarController(CarControllerBase):
       long_counter = int(das_long["DAS_longControlCounter"])
       if long_counter != self.das_long_control_counter_last:
         das_long_to_send = dict(das_long)
-        if kick_ass_active:
+        if keep_close_active:
+          das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = CS.comma2B9Accel
+        elif kick_ass_active:
           das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.096, CS.comma2B9Accel)
         can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, accel_max_limit, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
@@ -241,6 +251,7 @@ class CarController(CarControllerBase):
       self.das_long_control_counter_last = None
     CS.kickAssActive = kick_ass_active
     CS.catchUpActive = accel_max_limit is None
+    CS.keepCloseActive = keep_close_active
 
     # Alpha Long always wins and sends sunnypilot 0x2B9. Otherwise Bridge Long
     # processes stock 0x2B9 only while cruise is active. With both off, stock

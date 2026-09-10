@@ -177,3 +177,4 @@ class CarStateSP:
   comma2B9Speed: float = auto_field()
   kickAssActive: bool = auto_field()
   catchUpActive: bool = auto_field()
+  keepCloseActive: bool = auto_field()
