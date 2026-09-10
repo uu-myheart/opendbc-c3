@@ -45,6 +45,7 @@ class CarController(CarControllerBase):
   KICK_ASS_MAX_STEER_DEG = 10.0  # Kick Ass 方向盘转角硬限，超过正负该值不触发
   KEEP_CLOSE_DREL_M = 15.0
   KEEP_CLOSE_SPEED_KPH = 5.0
+  KEEP_CLOSE_EXIT_SPEED_KPH = 10.0
 
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
@@ -74,6 +75,7 @@ class CarController(CarControllerBase):
     self.fsd_long_chill_speed_end = max(speed_end_units * 5.0, self.fsd_long_chill_speed_start + 5.0)
     # 上一帧是否处于「近跟低速、不套动态上限」
     self._follow_unlimit_active = False
+    self._keep_close_active = False
     # 正在往曲线靠拢的允许最大加速度；None 表示当前没有在过渡
     self._accel_max_slew = None
 
@@ -232,10 +234,17 @@ class CarController(CarControllerBase):
       current_speed = CS.out.vEgo * CV.MS_TO_KPH
       stock_accel = float(das_long["DAS_velocityProfile_accelFwd_t0"])
       lead = getattr(CC_SP, "leadOne", None)
-      keep_close_active = (settings.keep_close and lead is not None and bool(getattr(lead, "status", False)) and
-                           float(getattr(lead, "dRel", 1e3)) < self.KEEP_CLOSE_DREL_M and
-                           current_speed < self.KEEP_CLOSE_SPEED_KPH and
-                           CS.comma2B9Accel > 0.0 and stock_accel == 0.0)
+      has_lead = lead is not None and bool(getattr(lead, "status", False))
+      if self._keep_close_active:
+        if (not settings.keep_close or not has_lead or current_speed >= self.KEEP_CLOSE_EXIT_SPEED_KPH or
+            stock_accel >= CS.comma2B9Accel):
+          self._keep_close_active = False
+      elif (settings.keep_close and has_lead and
+            float(getattr(lead, "dRel", 1e3)) < self.KEEP_CLOSE_DREL_M and
+            current_speed < self.KEEP_CLOSE_SPEED_KPH and
+            CS.comma2B9Accel > 0.0 and stock_accel == 0.0):
+        self._keep_close_active = True
+      keep_close_active = self._keep_close_active
       kick_ass_active = (settings.kick_ass and not CC_SP.kickAssNavigationBlocked and
                          not CC_SP.leadOne.status and cruise_speed >= 74.0 and
                          cruise_speed - 20.0 < current_speed < cruise_speed and
@@ -247,6 +256,7 @@ class CarController(CarControllerBase):
         das_long_to_send = dict(das_long)
         if keep_close_active:
           das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = CS.comma2B9Accel
+          das_long_to_send["DAS_velocityProfile_futureTargetSpeedFwd"] = CS.comma2B9Speed
         elif kick_ass_active:
           das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.096, CS.comma2B9Accel)
         can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, accel_max_limit, self.jerk_limits))

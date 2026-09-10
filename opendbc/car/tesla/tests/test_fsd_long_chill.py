@@ -346,6 +346,38 @@ class TestFsdLongChill(unittest.TestCase):
     active, _, _, _ = self._keep_close_update(keep_close=False)
     self.assertFalse(active)
 
+  def test_keep_close_stays_on_until_speed_or_stock_or_lead_exit(self):
+    cc = self.controller(True, alpha_long=False, keep_close=True)
+    CS = make_cs(v_ego=1.0, accel_fwd=0.0)
+    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertTrue(CS.keepCloseActive)
+
+    CS = make_cs(v_ego=2.0, accel_fwd=0.2)
+    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 20.0), CS, 0)
+    self.assertTrue(CS.keepCloseActive)
+
+    CS = make_cs(v_ego=3.0, accel_fwd=0.2)
+    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 20.0), CS, 0)
+    self.assertFalse(CS.keepCloseActive)
+
+  def test_keep_close_exits_when_stock_accel_reaches_comma(self):
+    cc = self.controller(True, alpha_long=False, keep_close=True)
+    CS = make_cs(v_ego=1.0, accel_fwd=0.0)
+    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertTrue(CS.keepCloseActive)
+    CS = make_cs(v_ego=1.0, accel_fwd=0.6)
+    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertFalse(CS.keepCloseActive)
+
+  def test_keep_close_exits_when_lead_one_gone(self):
+    cc = self.controller(True, alpha_long=False, keep_close=True)
+    CS = make_cs(v_ego=1.0, accel_fwd=0.0)
+    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(True, 10.0), CS, 0)
+    self.assertTrue(CS.keepCloseActive)
+    CS = make_cs(v_ego=1.0, accel_fwd=0.0)
+    cc.update(make_cc(accel=0.5, long_active=True), make_cc_sp(False, 10.0), CS, 0)
+    self.assertFalse(CS.keepCloseActive)
+
 
 if __name__ == "__main__":
   unittest.main()
