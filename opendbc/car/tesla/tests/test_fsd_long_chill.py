@@ -87,7 +87,7 @@ class TestFsdLongChill(unittest.TestCase):
     self.dbc_names = {Bus.party: DBC[self.CP.carFingerprint][Bus.party]}
 
   def controller(self, long_chill=True, alpha_long=True, jerk_limit=False, jerk_min=-3.0, jerk_max=3.0,
-                 catch_up=False, kick_ass=False):
+                 catch_up=False, kick_ass=False, keep_close=False):
     CP_SP = structs.CarParamsSP()
     if long_chill:
       CP_SP.flags |= int(TeslaFlagsSP.FSD_LONG_CHILL)
@@ -106,6 +106,7 @@ class TestFsdLongChill(unittest.TestCase):
       "TeslaFsdJerkMax": str(jerk_max),
       "TeslaCatchUp": catch_up,
       "TeslaKickAss": kick_ass,
+      "TeslaKeepClose": keep_close,
     }
     cc._params = SimpleNamespace(
       get_bool=lambda key: bool(values.get(key, False)),
@@ -311,8 +312,9 @@ class TestFsdLongChill(unittest.TestCase):
     self.assertFalse(self._kick_ass_update(10.1))
     self.assertFalse(self._kick_ass_update(-10.1))
 
-  def _keep_close_update(self, v_ego=1.0, accel_fwd=0.0, lead_status=True, drel=10.0, accel=0.5, long_active=True):
-    cc = self.controller(True, alpha_long=False)
+  def _keep_close_update(self, v_ego=1.0, accel_fwd=0.0, lead_status=True, drel=10.0, accel=0.5, long_active=True,
+                         keep_close=True):
+    cc = self.controller(True, alpha_long=False, keep_close=keep_close)
     CS = make_cs(v_ego=v_ego, accel_fwd=accel_fwd)
     _actuators, sends = cc.update(
       make_cc(accel=accel, long_active=long_active), make_cc_sp(lead_status, drel), CS, 0)
@@ -340,6 +342,8 @@ class TestFsdLongChill(unittest.TestCase):
     active, _, _, _ = self._keep_close_update(v_ego=2.0)
     self.assertFalse(active)
     active, _, _, _ = self._keep_close_update(long_active=False)
+    self.assertFalse(active)
+    active, _, _, _ = self._keep_close_update(keep_close=False)
     self.assertFalse(active)
 
 

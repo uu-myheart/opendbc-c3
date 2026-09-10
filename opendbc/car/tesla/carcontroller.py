@@ -24,12 +24,14 @@ def get_safety_CP():
 
 
 class TeslaSettings:
-  def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool, kick_ass: bool, catch_up: bool):
+  def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool, kick_ass: bool, catch_up: bool,
+               keep_close: bool):
     self.bridge_lat = bridge_lat
     self.bridge_long = bridge_long
     self.alpha_long = alpha_long
     self.kick_ass = kick_ass
     self.catch_up = catch_up  # Catch up 开关：开着才允许近跟低速不套动态上限
+    self.keep_close = keep_close
 
 
 class CarController(CarControllerBase):
@@ -57,7 +59,7 @@ class CarController(CarControllerBase):
     vehicle_packer = CANPacker("tesla_modely_das_bodycontrols")
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
-    self.settings = TeslaSettings(False, False, False, False, False)
+    self.settings = TeslaSettings(False, False, False, False, False, False)
     self.update_params(self._params)
     self.jerk_limits = self._load_209_jerk_limits()
 
@@ -86,6 +88,7 @@ class CarController(CarControllerBase):
         bool(self.CP.openpilotLongitudinalControl),
         False,
         False,
+        False,
       )
     else:
       settings = TeslaSettings(
@@ -94,6 +97,7 @@ class CarController(CarControllerBase):
         bool(params.get_bool("AlphaLongitudinalEnabled")),
         bool(params.get_bool("TeslaKickAss")),
         bool(params.get_bool("TeslaCatchUp")),
+        bool(params.get_bool("TeslaKeepClose")),
       )
     self.settings = settings
 
@@ -228,7 +232,7 @@ class CarController(CarControllerBase):
       current_speed = CS.out.vEgo * CV.MS_TO_KPH
       stock_accel = float(das_long["DAS_velocityProfile_accelFwd_t0"])
       lead = getattr(CC_SP, "leadOne", None)
-      keep_close_active = (lead is not None and bool(getattr(lead, "status", False)) and
+      keep_close_active = (settings.keep_close and lead is not None and bool(getattr(lead, "status", False)) and
                            float(getattr(lead, "dRel", 1e3)) < self.KEEP_CLOSE_DREL_M and
                            current_speed < self.KEEP_CLOSE_SPEED_KPH and
                            CS.comma2B9Accel > 0.0 and stock_accel == 0.0)
