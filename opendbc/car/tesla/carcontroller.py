@@ -282,7 +282,7 @@ class CarController(CarControllerBase):
           das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = CS.comma2B9Accel
           das_long_to_send["DAS_velocityProfile_futureTargetSpeedFwd"] = CS.comma2B9Speed
         elif kick_ass_active:
-          das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.096, CS.comma2B9Accel)
+          das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.12, CS.comma2B9Accel)
         can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, accel_max_limit, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
     else:
