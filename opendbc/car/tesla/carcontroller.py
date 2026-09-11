@@ -46,7 +46,7 @@ class CarController(CarControllerBase):
   KEEP_CLOSE_DREL_M = 15.0  # Keep Close / Keep Close Stop 进入：前车距离必须小于该值 (m)
   KEEP_CLOSE_MAX_STEER_DEG = 20.0  # Keep Close / Keep Close Stop 进入：方向盘转角绝对值不能超过该值
   KEEP_CLOSE_EXIT_SPEED_KPH = 10.0  # Keep Close 退出：>=该值交还；Keep Close Stop 进入 <=该值、退出 >该值 (km/h)
-  KEEP_CLOSE_STOP_EXIT_LOW_KPH = 2.0  # Keep Close Stop 退出：车速降到该值及以下则交还 Tesla (km/h)
+  KEEP_CLOSE_STOP_EXIT_LOW_KPH = 1.2  # Keep Close Stop 退出：车速降到该值及以下则交还 Tesla (km/h)
 
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
@@ -272,7 +272,7 @@ class CarController(CarControllerBase):
                          not CC_SP.leadOne.status and cruise_speed >= 74.0 and
                          cruise_speed - 20.0 < current_speed < cruise_speed and
                          abs(CS.out.steeringAngleDeg) <= self.KICK_ASS_MAX_STEER_DEG and
-                         -0.4 < stock_accel <= 0.0 and CS.comma2B9Accel > stock_accel and CS.comma2B9Accel > 0.0)
+                         -0.2 < stock_accel <= 0.0 and CS.comma2B9Accel > stock_accel and CS.comma2B9Accel > 0.0)
 
       long_counter = int(das_long["DAS_longControlCounter"])
       if long_counter != self.das_long_control_counter_last:
