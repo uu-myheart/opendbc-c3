@@ -7,6 +7,7 @@ from opendbc.car.tesla.teslacan import get_steer_ctrl_type
 from opendbc.car.tesla.values import DBC, CANBUS, GEAR_MAP, STEER_THRESHOLD
 
 from opendbc.sunnypilot.car.tesla.carstate_ext import CarStateExt
+from openpilot.common.params import Params
 
 ButtonType = structs.CarState.ButtonEvent.Type
 
@@ -154,6 +155,7 @@ class CarState(CarStateBase, CarStateExt):
       Bus.ap_party: CANParser(DBC[CP.carFingerprint][Bus.party], [("DAS_road", float("nan"))], CANBUS.autopilot_party),
       **CarStateExt.get_parser(CP, CP_SP),
     }
-    # Model Y Vehicle Bus (PIN9/10) layout for DAS_bodyControls only.
-    parsers["das_body"] = CANParser("tesla_modely_das_bodycontrols", [("DAS_bodyControls", 10)], CANBUS.vehicle)
+    # DAS_bodyControls is on Vehicle CAN (BUS 1). Skip when BUS 1 is wired to radar.
+    if not Params().get_bool("TeslaBus1Radar"):
+      parsers["das_body"] = CANParser("tesla_modely_das_bodycontrols", [("DAS_bodyControls", 10)], CANBUS.vehicle)
     return parsers
