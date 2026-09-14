@@ -80,6 +80,9 @@ class RadarInterface(RadarInterfaceBase):
       self.pts[i].dRel = msg_a['LongDist']
       self.pts[i].yRel = msg_a['LatDist']
       self.pts[i].vRel = msg_a['LongSpeed']
+      if hasattr(self.pts[i], 'classification'):
+        self.pts[i].classification = int(msg_b['Class'])
+        self.pts[i].movingState = int(msg_b['MovingState'])
 
     ret.points = list(self.pts.values())
     return ret

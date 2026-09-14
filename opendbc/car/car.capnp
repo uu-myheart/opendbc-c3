@@ -318,6 +318,8 @@ struct RadarData @0x888ad6581cf0aacb {
     dRel @1 :Float32;    # m from the front bumper of the car
     yRel @2 :Float32;    # m
     vRel @3 :Float32;    # m/s
+    classification @7 :UInt8;  # Tesla radar Class
+    movingState @8 :UInt8;     # Tesla radar MovingState
 
     deprecated :group {
       aRel @4 :Float32; # m/s^2
