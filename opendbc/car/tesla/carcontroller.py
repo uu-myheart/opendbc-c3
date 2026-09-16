@@ -25,13 +25,14 @@ def get_safety_CP():
 
 class TeslaSettings:
   def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool, kick_ass: bool, catch_up: bool,
-               keep_close: bool):
+               keep_close: bool, early_brake: bool):
     self.bridge_lat = bridge_lat
     self.bridge_long = bridge_long
     self.alpha_long = alpha_long
     self.kick_ass = kick_ass
     self.catch_up = catch_up  # Catch up 开关：开着才允许近跟低速不套动态上限
     self.keep_close = keep_close  # Keep Close 开关：开着才允许低速贴前车时用 Comma 写 209
+    self.early_brake = early_brake  # Early Brake 开关：开着才允许把 209 加速度/目标速度改成 Tesla 与 Comma 的平均值
 
 
 class CarController(CarControllerBase):
@@ -47,6 +48,7 @@ class CarController(CarControllerBase):
   KEEP_CLOSE_MAX_STEER_DEG = 20.0  # Keep Close / Keep Close Stop 进入：方向盘转角绝对值不能超过该值
   KEEP_CLOSE_EXIT_SPEED_KPH = 10.0  # Keep Close 退出：>=该值交还；Keep Close Stop 进入 <=该值、退出 >该值 (km/h)
   KEEP_CLOSE_STOP_EXIT_LOW_KPH = 0.5  # Keep Close Stop 退出：车速降到该值及以下则交还 Tesla (km/h)
+  EARLY_BRAKE_MIN_SPEED_KPH = 20.0  # Early Brake：车速必须大于该值 (km/h)
 
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
@@ -61,7 +63,7 @@ class CarController(CarControllerBase):
     vehicle_packer = CANPacker("tesla_modely_das_bodycontrols")
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
-    self.settings = TeslaSettings(False, False, False, False, False, False)
+    self.settings = TeslaSettings(False, False, False, False, False, False, False)
     self.update_params(self._params)
     self.jerk_limits = self._load_209_jerk_limits()
 
@@ -93,6 +95,7 @@ class CarController(CarControllerBase):
         False,
         False,
         False,
+        False,
       )
     else:
       settings = TeslaSettings(
@@ -102,6 +105,7 @@ class CarController(CarControllerBase):
         bool(params.get_bool("TeslaKickAss")),
         bool(params.get_bool("TeslaCatchUp")),
         bool(params.get_bool("TeslaKeepClose")),
+        bool(params.get_bool("TeslaEarlyBrake")),
       )
     self.settings = settings
 
@@ -232,10 +236,12 @@ class CarController(CarControllerBase):
     kick_ass_active = False
     keep_close_active = False
     keep_close_stop_active = False
+    early_brake_active = False
     if bridge_stock_long and CS.out.cruiseState.enabled and not autopark and not stock_aeb and das_long is not None:
       cruise_speed = CS.out.vCruise
       current_speed = CS.out.vEgo * CV.MS_TO_KPH
       stock_accel = float(das_long["DAS_velocityProfile_accelFwd_t0"])
+      stock_speed = float(das_long["DAS_velocityProfile_futureTargetSpeedFwd"])
       lead = getattr(CC_SP, "leadOne", None)
       has_lead = lead is not None and bool(getattr(lead, "status", False))
       # Keep Close 两态：开着只看退出，关着只看进入；退出后不平滑，209 立刻转发 Tesla
@@ -273,6 +279,12 @@ class CarController(CarControllerBase):
                          current_speed < cruise_speed and
                          abs(CS.out.steeringAngleDeg) <= self.KICK_ASS_MAX_STEER_DEG and
                          -0.2 < stock_accel <= 0.04 and CS.comma2B9Accel > stock_accel and CS.comma2B9Accel > 0.0)
+      early_brake_active = (settings.early_brake and has_lead and
+                            bool(getattr(lead, "radar", False)) and
+                            stock_accel > CS.comma2B9Accel and
+                            float(getattr(lead, "vRel", 0.0)) < 0.0 and
+                            not keep_close_active and not keep_close_stop_active and
+                            current_speed > self.EARLY_BRAKE_MIN_SPEED_KPH)
 
       long_counter = int(das_long["DAS_longControlCounter"])
       if long_counter != self.das_long_control_counter_last:
@@ -283,6 +295,9 @@ class CarController(CarControllerBase):
           das_long_to_send["DAS_velocityProfile_futureTargetSpeedFwd"] = CS.comma2B9Speed
         elif kick_ass_active:
           das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.12, CS.comma2B9Accel)
+        elif early_brake_active:
+          das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = (stock_accel + CS.comma2B9Accel) / 2.0
+          das_long_to_send["DAS_velocityProfile_futureTargetSpeedFwd"] = (stock_speed + CS.comma2B9Speed) / 2.0
         can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, accel_max_limit, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
     else:
@@ -291,6 +306,7 @@ class CarController(CarControllerBase):
     CS.catchUpActive = accel_max_limit is None
     CS.keepCloseActive = keep_close_active
     CS.keepCloseStopActive = keep_close_stop_active
+    CS.earlyBrakeActive = early_brake_active
 
     # Alpha Long always wins and sends sunnypilot 0x2B9. Otherwise Bridge Long
     # processes stock 0x2B9 only while cruise is active. With both off, stock

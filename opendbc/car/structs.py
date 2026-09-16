@@ -179,3 +179,4 @@ class CarStateSP:
   catchUpActive: bool = auto_field()
   keepCloseActive: bool = auto_field()
   keepCloseStopActive: bool = auto_field()
+  earlyBrakeActive: bool = auto_field()

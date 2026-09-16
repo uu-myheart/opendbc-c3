@@ -73,11 +73,11 @@ def make_cc(accel=0.0, long_active=False, cancel=False):
   )
 
 
-def make_cc_sp(lead_status=False, lead_drel=100.0, v_lead=0.0):
+def make_cc_sp(lead_status=False, lead_drel=100.0, v_lead=0.0, radar=False, v_rel=0.0):
   return SimpleNamespace(
     cancelFsdAutoTurnSignal=False,
     kickAssNavigationBlocked=False,
-    leadOne=SimpleNamespace(status=lead_status, dRel=lead_drel, vLead=v_lead),
+    leadOne=SimpleNamespace(status=lead_status, dRel=lead_drel, vLead=v_lead, radar=radar, vRel=v_rel),
   )
 
 
@@ -87,7 +87,7 @@ class TestFsdLongChill(unittest.TestCase):
     self.dbc_names = {Bus.party: DBC[self.CP.carFingerprint][Bus.party]}
 
   def controller(self, long_chill=True, alpha_long=True, jerk_limit=False, jerk_min=-3.0, jerk_max=3.0,
-                 catch_up=False, kick_ass=False, keep_close=False):
+                 catch_up=False, kick_ass=False, keep_close=False, early_brake=False):
     CP_SP = structs.CarParamsSP()
     if long_chill:
       CP_SP.flags |= int(TeslaFlagsSP.FSD_LONG_CHILL)
@@ -107,6 +107,7 @@ class TestFsdLongChill(unittest.TestCase):
       "TeslaCatchUp": catch_up,
       "TeslaKickAss": kick_ass,
       "TeslaKeepClose": keep_close,
+      "TeslaEarlyBrake": early_brake,
     }
     cc._params = SimpleNamespace(
       get_bool=lambda key: bool(values.get(key, False)),
@@ -429,6 +430,38 @@ class TestFsdLongChill(unittest.TestCase):
     CS = make_cs(v_ego=3.0, accel_fwd=-1.2)
     cc.update(make_cc(accel=-0.3, long_active=True), make_cc_sp(True, 10.0), CS, 0)
     self.assertFalse(CS.keepCloseStopActive)
+
+  def _209_speed(self, sends):
+    addr, dat, bus = self._msg(sends, 0x209)
+    parser = CANParser(self.dbc_names[Bus.party], [("DAS_longControl", 0)], CANBUS.party)
+    parser.update((1, [(addr, dat, bus)]))
+    return parser.vl["DAS_longControl"]["DAS_velocityProfile_futureTargetSpeedFwd"]
+
+  def _early_brake_update(self, *, lead_status=True, radar=True, v_rel=-1.0, accel_fwd=0.0, accel=-1.0,
+                          early_brake=True, long_active=True, v_ego=20.0):
+    cc = self.controller(True, alpha_long=False, early_brake=early_brake)
+    CS = make_cs(v_ego=v_ego, accel_fwd=accel_fwd)
+    _actuators, sends = cc.update(
+      make_cc(accel=accel, long_active=long_active),
+      make_cc_sp(lead_status=lead_status, lead_drel=20.0, radar=radar, v_rel=v_rel),
+      CS, 0)
+    return CS.earlyBrakeActive, sends, CS
+
+  def test_early_brake_averages_accel_and_speed_when_active(self):
+    active, sends, CS = self._early_brake_update()
+    self.assertTrue(active)
+    self.assertAlmostEqual(self._209_accel(sends), (0.0 + CS.comma2B9Accel) / 2.0, delta=0.02)
+    self.assertAlmostEqual(self._209_speed(sends), (80.0 + CS.comma2B9Speed) / 2.0, delta=0.05)
+
+  def test_early_brake_inactive_without_switch_lead_radar_or_closing(self):
+    self.assertFalse(self._early_brake_update(early_brake=False)[0])
+    self.assertFalse(self._early_brake_update(lead_status=False)[0])
+    self.assertFalse(self._early_brake_update(radar=False)[0])
+    self.assertFalse(self._early_brake_update(v_rel=0.0)[0])
+    self.assertFalse(self._early_brake_update(v_rel=1.0)[0])
+    self.assertFalse(self._early_brake_update(accel_fwd=-1.0, accel=-0.5)[0])
+    self.assertFalse(self._early_brake_update(v_ego=20.0 / 3.6)[0])
+    self.assertFalse(self._early_brake_update(v_ego=5.0)[0])
 
 
 if __name__ == "__main__":
