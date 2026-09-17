@@ -275,16 +275,19 @@ class CarController(CarControllerBase):
         # 进入：开关开、Start 未激活、leadOne 在 15m 内、|方向盘|<=20、前车速度<=0、0<车速<=12、Tesla 加速度 < Comma
         self._keep_close_stop_active = True
       keep_close_stop_active = self._keep_close_stop_active
+      blinker_on = CS.out.leftBlinker or CS.out.rightBlinker
       kick_ass_active = (settings.kick_ass and not CC_SP.kickAssNavigationBlocked and
                          not CC_SP.leadOne.status and cruise_speed >= 74.0 and
                          current_speed < cruise_speed and
                          abs(CS.out.steeringAngleDeg) <= self.KICK_ASS_MAX_STEER_DEG and
+                         not blinker_on and
                          -0.2 < stock_accel <= 0.04 and CS.comma2B9Accel > stock_accel and CS.comma2B9Accel > 0.0)
       early_brake_active = (settings.early_brake and has_lead and
                             bool(getattr(lead, "radar", False)) and
                             stock_accel > CS.comma2B9Accel and
                             float(getattr(lead, "vRel", 0.0)) < 0.0 and
                             not keep_close_active and not keep_close_stop_active and
+                            not blinker_on and
                             current_speed > self.EARLY_BRAKE_MIN_SPEED_KPH)
 
       long_counter = int(das_long["DAS_longControlCounter"])
