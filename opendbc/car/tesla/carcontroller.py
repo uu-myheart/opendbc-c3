@@ -46,7 +46,8 @@ class CarController(CarControllerBase):
   KICK_ASS_MAX_STEER_DEG = 10.0  # Kick Ass 方向盘转角硬限，超过正负该值不触发
   KEEP_CLOSE_DREL_M = 15.0  # Keep Close / Keep Close Stop 进入：前车距离必须小于该值 (m)
   KEEP_CLOSE_MAX_STEER_DEG = 20.0  # Keep Close / Keep Close Stop 进入：方向盘转角绝对值不能超过该值
-  KEEP_CLOSE_EXIT_SPEED_KPH = 10.0  # Keep Close 退出：>=该值交还；Keep Close Stop 进入 <=该值、退出 >该值 (km/h)
+  KEEP_CLOSE_EXIT_SPEED_KPH = 10.0  # Keep Close 退出：>=该值交还 Tesla (km/h)
+  KEEP_CLOSE_STOP_SPEED_KPH = 12.0  # Keep Close Stop 进入：<=该值；退出：>该值 (km/h)
   KEEP_CLOSE_STOP_EXIT_LOW_KPH = 0.5  # Keep Close Stop 退出：车速降到该值及以下则交还 Tesla (km/h)
   EARLY_BRAKE_MIN_SPEED_KPH = 20.0  # Early Brake：车速必须大于该值 (km/h)
 
@@ -261,17 +262,17 @@ class CarController(CarControllerBase):
       keep_close_active = self._keep_close_active
       # Keep Close Stop：Keep Close Start 未激活时才能进入；开着只看退出
       if self._keep_close_stop_active:
-        # 退出：开关关 / 没 leadOne / 车速<=2 或 >10 / Tesla 加速度 > Comma
+        # 退出：开关关 / 没 leadOne / 车速<=0.5 或 >12 / Tesla 加速度 > Comma
         if (not settings.keep_close or not has_lead or current_speed <= self.KEEP_CLOSE_STOP_EXIT_LOW_KPH or
-            current_speed > self.KEEP_CLOSE_EXIT_SPEED_KPH or stock_accel > CS.comma2B9Accel):
+            current_speed > self.KEEP_CLOSE_STOP_SPEED_KPH or stock_accel > CS.comma2B9Accel):
           self._keep_close_stop_active = False
       elif (settings.keep_close and not keep_close_active and has_lead and
             float(getattr(lead, "dRel", 1e3)) < self.KEEP_CLOSE_DREL_M and
             abs(CS.out.steeringAngleDeg) <= self.KEEP_CLOSE_MAX_STEER_DEG and
             float(getattr(lead, "vLead", 0.0)) <= 0.0 and
-            0.0 < current_speed <= self.KEEP_CLOSE_EXIT_SPEED_KPH and
+            0.0 < current_speed <= self.KEEP_CLOSE_STOP_SPEED_KPH and
             stock_accel < CS.comma2B9Accel):
-        # 进入：开关开、Start 未激活、leadOne 在 15m 内、|方向盘|<=20、前车速度<=0、0<车速<=10、Tesla 加速度 < Comma
+        # 进入：开关开、Start 未激活、leadOne 在 15m 内、|方向盘|<=20、前车速度<=0、0<车速<=12、Tesla 加速度 < Comma
         self._keep_close_stop_active = True
       keep_close_stop_active = self._keep_close_stop_active
       kick_ass_active = (settings.kick_ass and not CC_SP.kickAssNavigationBlocked and
