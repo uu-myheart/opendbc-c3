@@ -245,6 +245,7 @@ class CarController(CarControllerBase):
       stock_speed = float(das_long["DAS_velocityProfile_futureTargetSpeedFwd"])
       lead = getattr(CC_SP, "leadOne", None)
       has_lead = lead is not None and bool(getattr(lead, "status", False))
+      blinker_on = CS.out.leftBlinker or CS.out.rightBlinker
       # Keep Close 两态：开着只看退出，关着只看进入；退出后不平滑，209 立刻转发 Tesla
       if self._keep_close_active:
         # 退出：开关关掉 / 没有 leadOne / 车速>=10km/h / Tesla 加速度已经 >= Comma
@@ -256,8 +257,9 @@ class CarController(CarControllerBase):
             abs(CS.out.steeringAngleDeg) <= self.KEEP_CLOSE_MAX_STEER_DEG and
             float(getattr(lead, "vLead", 0.0)) > 0.0 and
             current_speed == 0.0 and
-            CS.comma2B9Accel > 0.0 and stock_accel == 0.0):
-        # 进入：开关开、leadOne 在 15m 内、|方向盘|<=20、前车速度>0、车速为 0、Comma 要加油、Tesla 加速度为 0
+            CS.comma2B9Accel > 0.0 and stock_accel == 0.0 and
+            not blinker_on):
+        # 进入：开关开、leadOne 在 15m 内、|方向盘|<=20、前车速度>0、车速为 0、Comma 要加油、Tesla 加速度为 0、转向灯未开
         self._keep_close_active = True
       keep_close_active = self._keep_close_active
       # Keep Close Stop：Keep Close Start 未激活时才能进入；开着只看退出
@@ -275,7 +277,6 @@ class CarController(CarControllerBase):
         # 进入：开关开、Start 未激活、leadOne 在 15m 内、|方向盘|<=20、前车速度<=0、0<车速<=12、Tesla 加速度 < Comma
         self._keep_close_stop_active = True
       keep_close_stop_active = self._keep_close_stop_active
-      blinker_on = CS.out.leftBlinker or CS.out.rightBlinker
       kick_ass_active = (settings.kick_ass and not CC_SP.kickAssNavigationBlocked and
                          not CC_SP.leadOne.status and cruise_speed >= 74.0 and
                          current_speed < cruise_speed and
