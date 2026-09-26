@@ -81,6 +81,7 @@ class CarController(CarControllerBase):
     self._follow_unlimit_active = False
     self._keep_close_active = False  # Keep Close Start：开=Comma 写 209；关=转发 Tesla。进入后保持，直到退出条件
     self._keep_close_stop_active = False  # Keep Close Stop：跟停时 Comma 写 209，与 Start 互斥
+    self._early_brake_streak = 0  # Early Brake 连续生效次数：断一次归零。用来把加速度从 50% 往 Comma 偏
     # 正在往曲线靠拢的允许最大加速度；None 表示当前没有在过渡
     self._accel_max_slew = None
 
@@ -290,6 +291,10 @@ class CarController(CarControllerBase):
                             not keep_close_active and not keep_close_stop_active and
                             not blinker_on and
                             current_speed > self.EARLY_BRAKE_MIN_SPEED_KPH)
+      if early_brake_active:
+        self._early_brake_streak += 1
+      else:
+        self._early_brake_streak = 0
 
       long_counter = int(das_long["DAS_longControlCounter"])
       if long_counter != self.das_long_control_counter_last:
@@ -301,12 +306,15 @@ class CarController(CarControllerBase):
         elif kick_ass_active:
           das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.12, CS.comma2B9Accel)
         elif early_brake_active:
-          das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = (stock_accel + CS.comma2B9Accel) / 2.0
+          # 第 1 次 50% Comma，之后这个函数每多生效一次 +0.5%，最多 100%。目标速度仍各一半
+          sp_share = min(1.0, 0.5 + 0.005 * (self._early_brake_streak - 1))
+          das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = stock_accel * (1.0 - sp_share) + CS.comma2B9Accel * sp_share
           das_long_to_send["DAS_velocityProfile_futureTargetSpeedFwd"] = (stock_speed + CS.comma2B9Speed) / 2.0
         can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, accel_max_limit, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
     else:
       self.das_long_control_counter_last = None
+      self._early_brake_streak = 0
     CS.kickAssActive = kick_ass_active
     CS.catchUpActive = accel_max_limit is None
     CS.keepCloseActive = keep_close_active
