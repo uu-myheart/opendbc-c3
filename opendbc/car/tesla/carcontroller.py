@@ -25,7 +25,8 @@ def get_safety_CP():
 
 class TeslaSettings:
   def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool, kick_ass: bool, catch_up: bool,
-               keep_close: bool, early_brake: bool):
+               keep_close: bool, early_brake: bool, lane_manage: bool = False, prevent_right: bool = False,
+               prevent_right_start_m: int = 200, prevent_right_end_m: int = 800):
     self.bridge_lat = bridge_lat
     self.bridge_long = bridge_long
     self.alpha_long = alpha_long
@@ -33,6 +34,10 @@ class TeslaSettings:
     self.catch_up = catch_up  # Catch up 开关：开着才允许近跟低速不套动态上限
     self.keep_close = keep_close  # Keep Close 开关：开着才允许低速贴前车时用 Comma 写 209
     self.early_brake = early_brake  # Early Brake 开关：开着才允许把 209 加速度/目标速度改成 Tesla 与 Comma 的平均值
+    self.lane_manage = lane_manage
+    self.prevent_right = prevent_right
+    self.prevent_right_start_m = prevent_right_start_m
+    self.prevent_right_end_m = prevent_right_end_m
 
 
 class CarController(CarControllerBase):
@@ -50,6 +55,10 @@ class CarController(CarControllerBase):
   KEEP_CLOSE_STOP_SPEED_KPH = 12.0  # Keep Close Stop 进入：<=该值；退出：>该值 (km/h)
   KEEP_CLOSE_STOP_EXIT_LOW_KPH = 0.5  # Keep Close Stop 退出：车速降到该值及以下则交还 Tesla (km/h)
   EARLY_BRAKE_MIN_SPEED_KPH = 20.0  # Early Brake：车速必须大于该值 (km/h)
+  PREVENT_RIGHT_TURN_TYPE = 3  # 高德 IconType：右转
+  PREVENT_RIGHT_MAX_SPEED_KPH = 80.0
+  PREVENT_RIGHT_NAV_MAX_AGE_MS = 1500
+  PREVENT_RIGHT_BLEND_S = 0.5
 
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
@@ -65,6 +74,18 @@ class CarController(CarControllerBase):
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
     self.settings = TeslaSettings(False, False, False, False, False, False, False)
+    self.prevent_right_nav_valid = False
+    self.prevent_right_nav_connected = False
+    self.prevent_right_nav_age_ms = 0xFFFFFFFF
+    self.prevent_right_nav_mode = ""
+    self.prevent_right_nav_has_turn = False
+    self.prevent_right_nav_turn_type = 0
+    self.prevent_right_nav_distance_m = 0
+    self.prevent_right_blending = False
+    self.prevent_right_blend_done = False
+    self.prevent_right_blend_wheel = 0.0
+    self.prevent_right_blend_start_nanos = 0
+    self.prevent_right_blend_rate = 0.0
     self.update_params(self._params)
     self.jerk_limits = self._load_209_jerk_limits()
 
@@ -108,6 +129,10 @@ class CarController(CarControllerBase):
         bool(params.get_bool("TeslaCatchUp")),
         bool(params.get_bool("TeslaKeepClose")),
         bool(params.get_bool("TeslaEarlyBrake")),
+        bool(params.get_bool("TeslaLaneManage")),
+        bool(params.get_bool("TeslaPreventRightChange")),
+        int(params.get("TeslaPreventRightDistanceStart")),
+        int(params.get("TeslaPreventRightDistanceEnd")),
       )
     self.settings = settings
 
@@ -168,6 +193,52 @@ class CarController(CarControllerBase):
       self._accel_max_slew = target
     return self._accel_max_slew
 
+
+  def _prevent_right_active(self, CC, CS, lat_active: bool) -> bool:
+    settings = self.settings
+    if not (settings.lane_manage and settings.prevent_right and settings.bridge_lat and lat_active and bool(getattr(CC, "enabled", False))):
+      return False
+    if not CS.out.rightBlinker:
+      return False
+    # 60 km/h 换算回米/秒再比，避免 60 来回换算后比 60 大一丁点。
+    if CS.out.vEgo > self.PREVENT_RIGHT_MAX_SPEED_KPH * CV.KPH_TO_MS:
+      return False
+    if CS.out.vCruise > self.PREVENT_RIGHT_MAX_SPEED_KPH + 1e-3:
+      return False
+    if not (self.prevent_right_nav_valid and self.prevent_right_nav_connected and
+            self.prevent_right_nav_age_ms <= self.PREVENT_RIGHT_NAV_MAX_AGE_MS and
+            str(self.prevent_right_nav_mode).upper() == "REALTIME" and
+            self.prevent_right_nav_has_turn and
+            self.prevent_right_nav_turn_type == self.PREVENT_RIGHT_TURN_TYPE):
+      return False
+    return settings.prevent_right_start_m <= self.prevent_right_nav_distance_m <= settings.prevent_right_end_m
+
+  def _reset_prevent_right_blend(self) -> None:
+    self.prevent_right_blending = False
+    self.prevent_right_blend_done = False
+
+  def _prevent_right_blend_angle(self, comma_angle: float, wheel_angle: float, now_nanos: int) -> float:
+    if not self.prevent_right_blending and not self.prevent_right_blend_done:
+      self.prevent_right_blend_wheel = wheel_angle
+      self.prevent_right_blend_start_nanos = now_nanos
+      self.prevent_right_blend_rate = abs(comma_angle - wheel_angle) / self.PREVENT_RIGHT_BLEND_S
+      self.prevent_right_blending = self.prevent_right_blend_rate > 0.0
+      self.prevent_right_blend_done = not self.prevent_right_blending
+      if self.prevent_right_blend_done:
+        return comma_angle
+    if self.prevent_right_blend_done or not self.prevent_right_blending:
+      return comma_angle
+    elapsed = (now_nanos - self.prevent_right_blend_start_nanos) / 1e9
+    if elapsed < 0.0:
+      elapsed = 0.0
+    budget = self.prevent_right_blend_rate * elapsed
+    delta = comma_angle - self.prevent_right_blend_wheel
+    if elapsed >= self.PREVENT_RIGHT_BLEND_S or abs(delta) <= budget:
+      self.prevent_right_blending = False
+      self.prevent_right_blend_done = True
+      return comma_angle
+    return self.prevent_right_blend_wheel + float(np.copysign(budget, delta))
+
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
     can_sends = []
@@ -188,31 +259,45 @@ class CarController(CarControllerBase):
     # When enabling in a tight curve, we wait until user reduces steering force to start steering.
     # Canceling is done on rising edge and is handled generically with CC.cruiseControl.cancel
     lat_active = CC.latActive and CS.hands_on_level < 3
+    prevent_right_active = self._prevent_right_active(CC, CS, lat_active)
+    CS.preventRightActive = prevent_right_active
+    if not prevent_right_active:
+      self._reset_prevent_right_blend()
 
     if self.frame % CarControllerParams.STEER_STEP == 0:
       fsd_bridge_active = settings.bridge_lat
       if fsd_bridge_active:
-        # Tesla CAN steering angles use the opposite sign from openpilot's convention.
-        stock = CS.das_steering_control
-        apply_angle = -float(stock["DAS_steeringAngleRequest"])
+        if prevent_right_active:
+          desired_angle = actuators.steeringAngleDeg
+          self.apply_angle_last = apply_steer_angle_limits_vm(desired_angle, self.apply_angle_last, CS.out.vEgoRaw,
+                                                              CS.out.steeringAngleDeg, lat_active, CarControllerParams, self.VM)
+          apply_angle = self.apply_angle_last
+          apply_angle, steer_enabled = self.coop_steer.update(
+            apply_angle, lat_active, self.CP_SP, CS, self.VM, apply_limits=True)
+          apply_angle = self._prevent_right_blend_angle(apply_angle, CS.out.steeringAngleDeg, now_nanos)
+          self.apply_angle_mixed = apply_angle
+          can_sends.append(self.tesla_can.create_steering_control(apply_angle, steer_enabled))
+        else:
+          # Tesla CAN steering angles use the opposite sign from openpilot's convention.
+          stock = CS.das_steering_control
+          apply_angle = -float(stock["DAS_steeringAngleRequest"])
+          apply_angle, steer_enabled = self.coop_steer.update(
+            apply_angle, lat_active, self.CP_SP, CS, self.VM, apply_limits=not fsd_bridge_active)
+          self.apply_angle_mixed = apply_angle
+          can_sends.append(self.tesla_can.create_steering_control(
+            apply_angle,
+            True,
+            control_type=int(stock["DAS_steeringControlType"]),
+            haptic_request=stock["DAS_steeringHapticRequest"],
+          ))
       else:
         desired_angle = actuators.steeringAngleDeg
         self.apply_angle_last = apply_steer_angle_limits_vm(desired_angle, self.apply_angle_last, CS.out.vEgoRaw,
                                                             CS.out.steeringAngleDeg, lat_active, CarControllerParams, self.VM)
         apply_angle = self.apply_angle_last
-
-      apply_angle, steer_enabled = self.coop_steer.update(
-        apply_angle, lat_active, self.CP_SP, CS, self.VM, apply_limits=not fsd_bridge_active)
-      self.apply_angle_mixed = apply_angle
-
-      if fsd_bridge_active:
-        can_sends.append(self.tesla_can.create_steering_control(
-          apply_angle,
-          True,
-          control_type=int(stock["DAS_steeringControlType"]),
-          haptic_request=stock["DAS_steeringHapticRequest"],
-        ))
-      else:
+        apply_angle, steer_enabled = self.coop_steer.update(
+          apply_angle, lat_active, self.CP_SP, CS, self.VM, apply_limits=not fsd_bridge_active)
+        self.apply_angle_mixed = apply_angle
         can_sends.append(self.tesla_can.create_steering_control(apply_angle, steer_enabled))
       self.fsd_bridge_active = fsd_bridge_active
 
