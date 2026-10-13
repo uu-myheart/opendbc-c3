@@ -286,7 +286,7 @@ class CarController(CarControllerBase):
                          not blinker_on and
                          -0.2 < stock_accel <= 0.04 and CS.comma2B9Accel > stock_accel and CS.comma2B9Accel > 0.0)
       early_brake_active = (settings.early_brake and has_lead and
-                            bool(getattr(lead, "radar", False)) and
+                            #bool(getattr(lead, "radar", False)) and
                             stock_accel > CS.comma2B9Accel and
                             float(getattr(lead, "vRel", 0.0)) < 0.0 and
                             not keep_close_active and not keep_close_stop_active and
@@ -307,10 +307,10 @@ class CarController(CarControllerBase):
         elif kick_ass_active:
           das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = min(stock_accel + 0.12, CS.comma2B9Accel)
         elif early_brake_active:
-          # 第 1 次 50% Comma，之后这个函数每多生效一次 +0.5%，最多 100%。目标速度仍各一半
-          sp_share = min(1.0, 0.5 + 0.005 * (self._early_brake_streak - 1))
+          # 第 1 次 20% Comma，之后这个函数每多生效一次 +0.8%(每帧增加3.2%)，最多 100%。目标速度按同一占比
+          sp_share = min(1.0, 0.2 + 0.008 * (self._early_brake_streak - 1))
           das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = stock_accel * (1.0 - sp_share) + CS.comma2B9Accel * sp_share
-          das_long_to_send["DAS_velocityProfile_futureTargetSpeedFwd"] = (stock_speed + CS.comma2B9Speed) / 2.0
+          das_long_to_send["DAS_velocityProfile_futureTargetSpeedFwd"] = stock_speed * (1.0 - sp_share) + CS.comma2B9Speed * sp_share
         can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, accel_max_limit, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
     else:
