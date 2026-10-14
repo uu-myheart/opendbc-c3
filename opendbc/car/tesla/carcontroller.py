@@ -25,8 +25,9 @@ def get_safety_CP():
 
 class TeslaSettings:
   def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool, kick_ass: bool, catch_up: bool,
-               keep_close: bool, early_brake: bool, lane_manage: bool = False, prevent_right: bool = False,
-               prevent_right_start_m: int = 200, prevent_right_end_m: int = 800, prevent_left_lane_change: bool = False):
+               keep_close: bool, early_brake: bool, lane_manage: bool = False, prevent_early_right: bool = False,
+               prevent_early_start_m: int = 200, prevent_early_end_m: int = 800, prevent_early_left: bool = False,
+               prevent_left_on_straight: bool = False):
     self.bridge_lat = bridge_lat
     self.bridge_long = bridge_long
     self.alpha_long = alpha_long
@@ -35,10 +36,11 @@ class TeslaSettings:
     self.keep_close = keep_close  # Keep Close 开关：开着才允许低速贴前车时用 Comma 写 209
     self.early_brake = early_brake  # Early Brake 开关：开着才允许把 209 加速度/目标速度改成 Tesla 与 Comma 的平均值
     self.lane_manage = lane_manage
-    self.prevent_right = prevent_right
-    self.prevent_right_start_m = prevent_right_start_m
-    self.prevent_right_end_m = prevent_right_end_m
-    self.prevent_left_lane_change = prevent_left_lane_change
+    self.prevent_early_right = prevent_early_right
+    self.prevent_early_start_m = prevent_early_start_m
+    self.prevent_early_end_m = prevent_early_end_m
+    self.prevent_early_left = prevent_early_left
+    self.prevent_left_on_straight = prevent_left_on_straight
 
 
 class CarController(CarControllerBase):
@@ -56,10 +58,11 @@ class CarController(CarControllerBase):
   KEEP_CLOSE_STOP_SPEED_KPH = 12.0  # Keep Close Stop 进入：<=该值；退出：>该值 (km/h)
   KEEP_CLOSE_STOP_EXIT_LOW_KPH = 0.5  # Keep Close Stop 退出：车速降到该值及以下则交还 Tesla (km/h)
   EARLY_BRAKE_MIN_SPEED_KPH = 20.0  # Early Brake：车速必须大于该值 (km/h)
-  PREVENT_RIGHT_TURN_TYPE = 3  # 高德 IconType：右转
-  PREVENT_LEFT_LANE_CHANGE_MAX_SPEED_KPH = 80.0
-  PREVENT_RIGHT_MAX_SPEED_KPH = 80.0
-  PREVENT_RIGHT_NAV_MAX_AGE_MS = 1500
+  PREVENT_EARLY_RIGHT_TURN_TYPE = 3  # 高德 IconType：右转
+  PREVENT_EARLY_LEFT_TURN_TYPE = 2  # 高德 IconType：左转
+  PREVENT_EARLY_MAX_SPEED_KPH = 80.0  # Early Left / Early Right 共用
+  PREVENT_LEFT_ON_STRAIGHT_MAX_SPEED_KPH = 80.0
+  PREVENT_NAV_MAX_AGE_MS = 1500
   PREVENT_LANE_CHANGE_BLEND_S = 0.5
 
   def __init__(self, dbc_names, CP, CP_SP):
@@ -76,13 +79,13 @@ class CarController(CarControllerBase):
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
     self.settings = TeslaSettings(False, False, False, False, False, False, False)
-    self.prevent_right_nav_valid = False
-    self.prevent_right_nav_connected = False
-    self.prevent_right_nav_age_ms = 0xFFFFFFFF
-    self.prevent_right_nav_mode = ""
-    self.prevent_right_nav_has_turn = False
-    self.prevent_right_nav_turn_type = 0
-    self.prevent_right_nav_distance_m = 0
+    self.prevent_nav_valid = False
+    self.prevent_nav_connected = False
+    self.prevent_nav_age_ms = 0xFFFFFFFF
+    self.prevent_nav_mode = ""
+    self.prevent_nav_has_turn = False
+    self.prevent_nav_turn_type = 0
+    self.prevent_nav_distance_m = 0
     self.lane_recommends_straight = False
     self.prevent_lane_change_blending = False
     self.prevent_lane_change_blend_done = False
@@ -133,10 +136,11 @@ class CarController(CarControllerBase):
         bool(params.get_bool("TeslaKeepClose")),
         bool(params.get_bool("TeslaEarlyBrake")),
         bool(params.get_bool("TeslaLaneManage")),
-        bool(params.get_bool("TeslaPreventRightChange")),
-        int(params.get("TeslaPreventRightDistanceStart")),
-        int(params.get("TeslaPreventRightDistanceEnd")),
-        bool(params.get_bool("TeslaPreventLeftLaneChange")),
+        bool(params.get_bool("TeslaPreventEarlyRight")),
+        int(params.get("TeslaPreventEarlyDistanceStart")),
+        int(params.get("TeslaPreventEarlyDistanceEnd")),
+        bool(params.get_bool("TeslaPreventEarlyLeft")),
+        bool(params.get_bool("TeslaPreventLeftOnStraight")),
       )
     self.settings = settings
 
@@ -198,38 +202,46 @@ class CarController(CarControllerBase):
     return self._accel_max_slew
 
 
-  def _prevent_right_active(self, CC, CS, lat_active: bool) -> bool:
+  def _prevent_early_active(self, CC, CS, lat_active: bool, blinker: bool, turn_type: int, enabled: bool) -> bool:
     settings = self.settings
-    if not (settings.lane_manage and settings.prevent_right and settings.bridge_lat and lat_active and bool(getattr(CC, "enabled", False))):
+    if not (settings.lane_manage and enabled and settings.bridge_lat and lat_active and bool(getattr(CC, "enabled", False))):
       return False
-    if not CS.out.rightBlinker:
+    if not blinker:
       return False
-    # 60 km/h 换算回米/秒再比，避免 60 来回换算后比 60 大一丁点。
-    if CS.out.vEgo > self.PREVENT_RIGHT_MAX_SPEED_KPH * CV.KPH_TO_MS:
+    # 用米/秒比，避免公里/小时来回换算后比阈值大一丁点。
+    if CS.out.vEgo > self.PREVENT_EARLY_MAX_SPEED_KPH * CV.KPH_TO_MS:
       return False
-    if CS.out.vCruise > self.PREVENT_RIGHT_MAX_SPEED_KPH + 1e-3:
+    if CS.out.vCruise > self.PREVENT_EARLY_MAX_SPEED_KPH + 1e-3:
       return False
-    if not (self.prevent_right_nav_valid and self.prevent_right_nav_connected and
-            self.prevent_right_nav_age_ms <= self.PREVENT_RIGHT_NAV_MAX_AGE_MS and
-            str(self.prevent_right_nav_mode).upper() == "REALTIME" and
-            self.prevent_right_nav_has_turn and
-            self.prevent_right_nav_turn_type == self.PREVENT_RIGHT_TURN_TYPE):
+    if not (self.prevent_nav_valid and self.prevent_nav_connected and
+            self.prevent_nav_age_ms <= self.PREVENT_NAV_MAX_AGE_MS and
+            str(self.prevent_nav_mode).upper() == "REALTIME" and
+            self.prevent_nav_has_turn and
+            self.prevent_nav_turn_type == turn_type):
       return False
-    return settings.prevent_right_start_m <= self.prevent_right_nav_distance_m <= settings.prevent_right_end_m
+    return settings.prevent_early_start_m <= self.prevent_nav_distance_m <= settings.prevent_early_end_m
 
-  def _prevent_left_lane_change_active(self, CC, CS, lat_active: bool) -> bool:
+  def _prevent_early_right_active(self, CC, CS, lat_active: bool) -> bool:
+    return self._prevent_early_active(
+      CC, CS, lat_active, CS.out.rightBlinker, self.PREVENT_EARLY_RIGHT_TURN_TYPE, self.settings.prevent_early_right)
+
+  def _prevent_early_left_active(self, CC, CS, lat_active: bool) -> bool:
+    return self._prevent_early_active(
+      CC, CS, lat_active, CS.out.leftBlinker, self.PREVENT_EARLY_LEFT_TURN_TYPE, self.settings.prevent_early_left)
+
+  def _prevent_left_on_straight_active(self, CC, CS, lat_active: bool) -> bool:
     settings = self.settings
-    if not (settings.lane_manage and settings.prevent_left_lane_change and settings.bridge_lat and lat_active and bool(getattr(CC, "enabled", False))):
+    if not (settings.lane_manage and settings.prevent_left_on_straight and settings.bridge_lat and lat_active and bool(getattr(CC, "enabled", False))):
       return False
     if not CS.out.leftBlinker:
       return False
-    if CS.out.vEgo > self.PREVENT_LEFT_LANE_CHANGE_MAX_SPEED_KPH * CV.KPH_TO_MS:
+    if CS.out.vEgo > self.PREVENT_LEFT_ON_STRAIGHT_MAX_SPEED_KPH * CV.KPH_TO_MS:
       return False
-    if CS.out.vCruise > self.PREVENT_LEFT_LANE_CHANGE_MAX_SPEED_KPH + 1e-3:
+    if CS.out.vCruise > self.PREVENT_LEFT_ON_STRAIGHT_MAX_SPEED_KPH + 1e-3:
       return False
-    if not (self.prevent_right_nav_valid and self.prevent_right_nav_connected and
-            self.prevent_right_nav_age_ms <= self.PREVENT_RIGHT_NAV_MAX_AGE_MS and
-            str(self.prevent_right_nav_mode).upper() == "REALTIME"):
+    if not (self.prevent_nav_valid and self.prevent_nav_connected and
+            self.prevent_nav_age_ms <= self.PREVENT_NAV_MAX_AGE_MS and
+            str(self.prevent_nav_mode).upper() == "REALTIME"):
       return False
     return self.lane_recommends_straight
 
@@ -279,17 +291,20 @@ class CarController(CarControllerBase):
     # When enabling in a tight curve, we wait until user reduces steering force to start steering.
     # Canceling is done on rising edge and is handled generically with CC.cruiseControl.cancel
     lat_active = CC.latActive and CS.hands_on_level < 3
-    prevent_right_active = self._prevent_right_active(CC, CS, lat_active)
-    prevent_left_lane_change_active = self._prevent_left_lane_change_active(CC, CS, lat_active)
-    CS.preventRightActive = prevent_right_active
-    CS.preventLeftLaneChangeActive = prevent_left_lane_change_active
-    if not (prevent_right_active or prevent_left_lane_change_active):
+    prevent_early_right_active = self._prevent_early_right_active(CC, CS, lat_active)
+    prevent_early_left_active = self._prevent_early_left_active(CC, CS, lat_active)
+    prevent_left_on_straight_active = self._prevent_left_on_straight_active(CC, CS, lat_active)
+    CS.preventEarlyRightActive = prevent_early_right_active
+    CS.preventEarlyLeftActive = prevent_early_left_active
+    CS.preventLeftOnStraightActive = prevent_left_on_straight_active
+    prevent_lane_active = prevent_early_right_active or prevent_early_left_active or prevent_left_on_straight_active
+    if not prevent_lane_active:
       self._reset_prevent_lane_change_blend()
 
     if self.frame % CarControllerParams.STEER_STEP == 0:
       fsd_bridge_active = settings.bridge_lat
       if fsd_bridge_active:
-        if prevent_right_active or prevent_left_lane_change_active:
+        if prevent_lane_active:
           desired_angle = actuators.steeringAngleDeg
           self.apply_angle_last = apply_steer_angle_limits_vm(desired_angle, self.apply_angle_last, CS.out.vEgoRaw,
                                                               CS.out.steeringAngleDeg, lat_active, CarControllerParams, self.VM)
