@@ -62,7 +62,7 @@ class CarController(CarControllerBase):
   PREVENT_LEFT_MAX_SPEED_KPH = 80.0
   PREVENT_RIGHT_MAX_SPEED_KPH = 80.0
   PREVENT_RIGHT_NAV_MAX_AGE_MS = 1500
-  PREVENT_RIGHT_BLEND_S = 0.5
+  PREVENT_LANE_CHANGE_BLEND_S = 0.5
 
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
@@ -85,11 +85,11 @@ class CarController(CarControllerBase):
     self.prevent_right_nav_has_turn = False
     self.prevent_right_nav_turn_type = 0
     self.prevent_right_nav_distance_m = 0
-    self.prevent_right_blending = False
-    self.prevent_right_blend_done = False
-    self.prevent_right_blend_wheel = 0.0
-    self.prevent_right_blend_start_nanos = 0
-    self.prevent_right_blend_rate = 0.0
+    self.prevent_lane_change_blending = False
+    self.prevent_lane_change_blend_done = False
+    self.prevent_lane_change_blend_wheel = 0.0
+    self.prevent_lane_change_blend_start_nanos = 0
+    self.prevent_lane_change_blend_rate = 0.0
     self.update_params(self._params)
     self.jerk_limits = self._load_209_jerk_limits()
 
@@ -236,31 +236,31 @@ class CarController(CarControllerBase):
       return False
     return 0 <= self.prevent_right_nav_distance_m <= self.PREVENT_LEFT_DISTANCE_M
 
-  def _reset_prevent_right_blend(self) -> None:
-    self.prevent_right_blending = False
-    self.prevent_right_blend_done = False
+  def _reset_prevent_lane_change_blend(self) -> None:
+    self.prevent_lane_change_blending = False
+    self.prevent_lane_change_blend_done = False
 
-  def _prevent_right_blend_angle(self, comma_angle: float, wheel_angle: float, now_nanos: int) -> float:
-    if not self.prevent_right_blending and not self.prevent_right_blend_done:
-      self.prevent_right_blend_wheel = wheel_angle
-      self.prevent_right_blend_start_nanos = now_nanos
-      self.prevent_right_blend_rate = abs(comma_angle - wheel_angle) / self.PREVENT_RIGHT_BLEND_S
-      self.prevent_right_blending = self.prevent_right_blend_rate > 0.0
-      self.prevent_right_blend_done = not self.prevent_right_blending
-      if self.prevent_right_blend_done:
+  def _prevent_lane_change_blend_angle(self, comma_angle: float, wheel_angle: float, now_nanos: int) -> float:
+    if not self.prevent_lane_change_blending and not self.prevent_lane_change_blend_done:
+      self.prevent_lane_change_blend_wheel = wheel_angle
+      self.prevent_lane_change_blend_start_nanos = now_nanos
+      self.prevent_lane_change_blend_rate = abs(comma_angle - wheel_angle) / self.PREVENT_LANE_CHANGE_BLEND_S
+      self.prevent_lane_change_blending = self.prevent_lane_change_blend_rate > 0.0
+      self.prevent_lane_change_blend_done = not self.prevent_lane_change_blending
+      if self.prevent_lane_change_blend_done:
         return comma_angle
-    if self.prevent_right_blend_done or not self.prevent_right_blending:
+    if self.prevent_lane_change_blend_done or not self.prevent_lane_change_blending:
       return comma_angle
-    elapsed = (now_nanos - self.prevent_right_blend_start_nanos) / 1e9
+    elapsed = (now_nanos - self.prevent_lane_change_blend_start_nanos) / 1e9
     if elapsed < 0.0:
       elapsed = 0.0
-    budget = self.prevent_right_blend_rate * elapsed
-    delta = comma_angle - self.prevent_right_blend_wheel
-    if elapsed >= self.PREVENT_RIGHT_BLEND_S or abs(delta) <= budget:
-      self.prevent_right_blending = False
-      self.prevent_right_blend_done = True
+    budget = self.prevent_lane_change_blend_rate * elapsed
+    delta = comma_angle - self.prevent_lane_change_blend_wheel
+    if elapsed >= self.PREVENT_LANE_CHANGE_BLEND_S or abs(delta) <= budget:
+      self.prevent_lane_change_blending = False
+      self.prevent_lane_change_blend_done = True
       return comma_angle
-    return self.prevent_right_blend_wheel + float(np.copysign(budget, delta))
+    return self.prevent_lane_change_blend_wheel + float(np.copysign(budget, delta))
 
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
@@ -287,7 +287,7 @@ class CarController(CarControllerBase):
     CS.preventRightActive = prevent_right_active
     CS.preventLeftActive = prevent_left_active
     if not (prevent_right_active or prevent_left_active):
-      self._reset_prevent_right_blend()
+      self._reset_prevent_lane_change_blend()
 
     if self.frame % CarControllerParams.STEER_STEP == 0:
       fsd_bridge_active = settings.bridge_lat
@@ -299,7 +299,7 @@ class CarController(CarControllerBase):
           apply_angle = self.apply_angle_last
           apply_angle, steer_enabled = self.coop_steer.update(
             apply_angle, lat_active, self.CP_SP, CS, self.VM, apply_limits=True)
-          apply_angle = self._prevent_right_blend_angle(apply_angle, CS.out.steeringAngleDeg, now_nanos)
+          apply_angle = self._prevent_lane_change_blend_angle(apply_angle, CS.out.steeringAngleDeg, now_nanos)
           self.apply_angle_mixed = apply_angle
           can_sends.append(self.tesla_can.create_steering_control(apply_angle, steer_enabled))
         else:
