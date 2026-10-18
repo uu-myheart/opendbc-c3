@@ -379,7 +379,7 @@ class CarController(CarControllerBase):
             stock_accel >= CS.comma2B9Accel):
           self._keep_close_active = False
       # 禁用:keep close start,经常在前面没车但是有横向往来人车物体事突然窜出去
-      elif (false and settings.keep_close and has_lead and
+      elif (False and settings.keep_close and has_lead and
             float(getattr(lead, "dRel", 1e3)) < self.KEEP_CLOSE_DREL_M and
             abs(CS.out.steeringAngleDeg) <= self.KEEP_CLOSE_MAX_STEER_DEG and
             float(getattr(lead, "vLead", 0.0)) > 0.0 and
