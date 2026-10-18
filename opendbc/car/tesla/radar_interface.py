@@ -28,10 +28,11 @@ class RadarInterface(RadarInterfaceBase):
     self.trigger_msg = RADAR_START_ADDR + RADAR_MSG_COUNT - 1
 
     self.radar_off_can = CP.radarUnavailable
+    self.disable_radar = False
     self.rcp = get_radar_can_parser(CP)
 
   def update(self, can_strings):
-    if self.radar_off_can or self.rcp is None:
+    if self.radar_off_can or self.rcp is None or self.disable_radar:
       return super().update(None)
 
     vls = self.rcp.update(can_strings)
