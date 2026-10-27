@@ -26,7 +26,7 @@ def get_safety_CP():
 class TeslaSettings:
   def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool, kick_ass: bool, catch_up: bool,
                keep_close: bool, early_brake: bool, lane_manage: bool = False, prevent_right: bool = False,
-               prevent_right_start_m: int = 200, prevent_right_end_m: int = 800, prevent_left: bool = False):
+               prevent_right_start_m: int = 200, prevent_right_end_m: int = 800):
     self.bridge_lat = bridge_lat
     self.bridge_long = bridge_long
     self.alpha_long = alpha_long
@@ -38,7 +38,6 @@ class TeslaSettings:
     self.prevent_right = prevent_right
     self.prevent_right_start_m = prevent_right_start_m
     self.prevent_right_end_m = prevent_right_end_m
-    self.prevent_left = prevent_left
 
 
 class CarController(CarControllerBase):
@@ -57,9 +56,6 @@ class CarController(CarControllerBase):
   KEEP_CLOSE_STOP_EXIT_LOW_KPH = 0.5  # Keep Close Stop 退出：车速降到该值及以下则交还 Tesla (km/h)
   EARLY_BRAKE_MIN_SPEED_KPH = 20.0  # Early Brake：车速必须大于该值 (km/h)
   PREVENT_RIGHT_TURN_TYPE = 3  # 高德 IconType：右转
-  PREVENT_LEFT_TURN_TYPE = 9  # 高德 IconType：直行
-  PREVENT_LEFT_DISTANCE_M = 500
-  PREVENT_LEFT_MAX_SPEED_KPH = 80.0
   PREVENT_RIGHT_MAX_SPEED_KPH = 80.0
   PREVENT_RIGHT_NAV_MAX_AGE_MS = 1500
   PREVENT_RIGHT_BLEND_S = 0.5
@@ -137,7 +133,6 @@ class CarController(CarControllerBase):
         bool(params.get_bool("TeslaPreventRightChange")),
         int(params.get("TeslaPreventRightDistanceStart")),
         int(params.get("TeslaPreventRightDistanceEnd")),
-        bool(params.get_bool("TeslaPreventLeftChange")),
       )
     self.settings = settings
 
@@ -218,24 +213,6 @@ class CarController(CarControllerBase):
       return False
     return settings.prevent_right_start_m <= self.prevent_right_nav_distance_m <= settings.prevent_right_end_m
 
-  def _prevent_left_active(self, CC, CS, lat_active: bool) -> bool:
-    settings = self.settings
-    if not (settings.lane_manage and settings.prevent_left and settings.bridge_lat and lat_active and bool(getattr(CC, "enabled", False))):
-      return False
-    if not CS.out.leftBlinker:
-      return False
-    if CS.out.vEgo > self.PREVENT_LEFT_MAX_SPEED_KPH * CV.KPH_TO_MS:
-      return False
-    if CS.out.vCruise > self.PREVENT_LEFT_MAX_SPEED_KPH + 1e-3:
-      return False
-    if not (self.prevent_right_nav_valid and self.prevent_right_nav_connected and
-            self.prevent_right_nav_age_ms <= self.PREVENT_RIGHT_NAV_MAX_AGE_MS and
-            str(self.prevent_right_nav_mode).upper() == "REALTIME" and
-            self.prevent_right_nav_has_turn and
-            self.prevent_right_nav_turn_type == self.PREVENT_LEFT_TURN_TYPE):
-      return False
-    return 0 <= self.prevent_right_nav_distance_m <= self.PREVENT_LEFT_DISTANCE_M
-
   def _reset_prevent_right_blend(self) -> None:
     self.prevent_right_blending = False
     self.prevent_right_blend_done = False
@@ -283,16 +260,14 @@ class CarController(CarControllerBase):
     # Canceling is done on rising edge and is handled generically with CC.cruiseControl.cancel
     lat_active = CC.latActive and CS.hands_on_level < 3
     prevent_right_active = self._prevent_right_active(CC, CS, lat_active)
-    prevent_left_active = self._prevent_left_active(CC, CS, lat_active)
     CS.preventRightActive = prevent_right_active
-    CS.preventLeftActive = prevent_left_active
-    if not (prevent_right_active or prevent_left_active):
+    if not prevent_right_active:
       self._reset_prevent_right_blend()
 
     if self.frame % CarControllerParams.STEER_STEP == 0:
       fsd_bridge_active = settings.bridge_lat
       if fsd_bridge_active:
-        if prevent_right_active or prevent_left_active:
+        if prevent_right_active:
           desired_angle = actuators.steeringAngleDeg
           self.apply_angle_last = apply_steer_angle_limits_vm(desired_angle, self.apply_angle_last, CS.out.vEgoRaw,
                                                               CS.out.steeringAngleDeg, lat_active, CarControllerParams, self.VM)
