@@ -180,4 +180,3 @@ class CarStateSP:
   keepCloseActive: bool = auto_field()
   keepCloseStopActive: bool = auto_field()
   earlyBrakeActive: bool = auto_field()
-  preventRightActive: bool = auto_field()
