@@ -87,7 +87,6 @@ class CarController(CarControllerBase):
     self.prevent_nav_turn_type = 0
     self.prevent_nav_distance_m = 0
     self.lane_recommends_straight = False
-    self.leftmost_lane_is_only_left = False
     self.prevent_lane_change_blending = False
     self.prevent_lane_change_blend_done = False
     self.prevent_lane_change_blend_wheel = 0.0
@@ -239,8 +238,6 @@ class CarController(CarControllerBase):
     if CS.out.vEgo > self.PREVENT_LEFT_ON_STRAIGHT_MAX_SPEED_KPH * CV.KPH_TO_MS:
       return False
     if CS.out.vCruise > self.PREVENT_LEFT_ON_STRAIGHT_MAX_SPEED_KPH + 1e-3:
-      return False
-    if not self.leftmost_lane_is_only_left:
       return False
     if not (self.prevent_nav_valid and self.prevent_nav_connected and
             self.prevent_nav_age_ms <= self.PREVENT_NAV_MAX_AGE_MS and
