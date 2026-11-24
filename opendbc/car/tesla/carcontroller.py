@@ -64,6 +64,7 @@ class CarController(CarControllerBase):
     vehicle_packer = CANPacker("tesla_modely_das_bodycontrols")
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
+    self._service_mode_frames_remaining = 0
     self.settings = TeslaSettings(False, False, False, False, False, False, False)
     self.update_params(self._params)
     self.jerk_limits = self._load_209_jerk_limits()
@@ -110,6 +111,9 @@ class CarController(CarControllerBase):
         bool(params.get_bool("TeslaEarlyBrake")),
       )
     self.settings = settings
+    if params is not None and params.get_bool("TeslaServiceModeRequest"):
+      self._service_mode_frames_remaining = 4
+      params.put_bool("TeslaServiceModeRequest", False)
 
   def _load_209_jerk_limits(self):
     if self._params is None or not self._params.get_bool("TeslaFsdJerkLimit"):
@@ -172,6 +176,10 @@ class CarController(CarControllerBase):
     actuators = CC.actuators
     can_sends = []
     settings = self.settings
+
+    if self._service_mode_frames_remaining > 0:
+      can_sends.append((0x339, bytes.fromhex("0000000000800000"), CANBUS.vehicle))
+      self._service_mode_frames_remaining -= 1
 
     cancel_enabled = bool(getattr(CC_SP, "cancelFsdAutoTurnSignal", False))
     das_body = getattr(CS, "das_body_controls", None)

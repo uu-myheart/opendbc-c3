@@ -478,6 +478,7 @@ static safety_config tesla_init(uint16_t param) {
     {0x27D, 0, 3, .check_relay = true, .disable_static_blocking = true},  // APS_eacMonitor
     {0x370, 2, 8, .check_relay = false},                                  // EPAS3S_sysStatus counter+1 echo
     {0x3E9, 1, 8, .check_relay = false},                                  // DAS_bodyControls cancel turn
+    {0x339, 1, 8, .check_relay = false},                                  // VCSEC_serviceDiagnosticRequest
   };
 
   const uint16_t TESLA_FLAG_FSD_14 = 2;
