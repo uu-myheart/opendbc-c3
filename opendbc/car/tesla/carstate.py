@@ -115,13 +115,9 @@ class CarState(CarStateBase, CarStateExt):
     ret.stockAeb = cp_ap_party.vl["DAS_control"]["DAS_aebEvent"] == 1
 
     # LKAS
-    # On FSD 14+, ANGLE_CONTROL behavior changed to allow user winddown while actuating.
-    # FSD switched from using ANGLE_CONTROL to LANE_KEEP_ASSIST to likely keep the old steering override disengage logic.
-    # LKAS switched from LANE_KEEP_ASSIST to ANGLE_CONTROL to likely allow overriding LKAS events smoothly
-    lkas_ctrl_type = get_steer_ctrl_type(self.CP.flags, 2)
     das_steering_control = cp_ap_party.vl["DAS_steeringControl"]
     steering_control_type = int(das_steering_control["DAS_steeringControlType"])
-    ret.stockLkas = steering_control_type == lkas_ctrl_type  # LANE_KEEP_ASSIST
+    ret.stockLkas = cp_ap_party.vl["DAS_steeringControl"]["DAS_steeringControlType"] == 2  # LANE_KEEP_ASSIST
 
     # Preserve the stock AP/FSD lateral command for the FSD-Lat bridge.
     # DAS_autopilotState values 0, 1, and 2 are DISABLED, UNAVAILABLE, and AVAILABLE.
