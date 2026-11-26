@@ -232,7 +232,7 @@ class CarController(CarControllerBase):
     alpha_long = settings.alpha_long
     bridge_long = settings.bridge_long
     bridge_stock_long = bridge_long and not alpha_long
-    # None：近跟低速，不套动态上限；有数字：Comma/Tesla 纵向都不能超过这个最大加速度
+    # None：近跟低速，不套动态上限；有数字：Comma 纵向不能超过这个最大加速度
     accel_max_limit = self._get_accel_max_limit(CS.out.vEgo, CC_SP)
 
     accel_max = CarControllerParams.ACCEL_MAX if accel_max_limit is None else min(CarControllerParams.ACCEL_MAX, accel_max_limit)
@@ -320,7 +320,8 @@ class CarController(CarControllerBase):
           sp_share = min(1.0, 0.2 + 0.008 * (self._early_brake_streak - 1))
           das_long_to_send["DAS_velocityProfile_accelFwd_t0"] = stock_accel * (1.0 - sp_share) + CS.comma2B9Accel * sp_share
           das_long_to_send["DAS_velocityProfile_futureTargetSpeedFwd"] = stock_speed * (1.0 - sp_share) + CS.comma2B9Speed * sp_share
-        can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, accel_max_limit, self.jerk_limits))
+        # Preserve FSD v14 Lite's stock acceleration profile; only apply the optional jerk limits.
+        can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, None, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
     else:
       self.das_long_control_counter_last = None
@@ -344,7 +345,8 @@ class CarController(CarControllerBase):
       if not autopark and not stock_aeb:
         stock_counter = int(CS.das_control["DAS_controlCounter"])
         if stock_counter != self.das_control_counter_last:
-          can_sends.append(self.tesla_can.create_longitudinal_bridge(CS.das_control, accel_max_limit))
+          # Preserve FSD v14 Lite's stock acceleration limits in the bridged 0x2B9 message.
+          can_sends.append(self.tesla_can.create_longitudinal_bridge(CS.das_control, None))
           self.das_control_counter_last = stock_counter
       else:
         self.das_control_counter_last = None

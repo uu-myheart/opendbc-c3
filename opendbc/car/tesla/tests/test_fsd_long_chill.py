@@ -146,11 +146,14 @@ class TestFsdLongChill(unittest.TestCase):
       _actuators, sends = cc.update(make_cc(), CC_SP, CS, 0)
       self.assertEqual(0x3E9 in [addr for addr, _dat, _bus in sends], expected)
 
-  def test_bridge_caps_2b9_and_209(self):
+  def test_bridge_preserves_stock_accel_in_2b9_and_209(self):
     cc = self.controller(True, alpha_long=False)
     CS = make_cs(acc_max=2.4, accel_fwd=2.4, v_ego=0.0)
     _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
     self.assertEqual(self._long_addrs(sends), [0x209, 0x2B9])
+    self.assertEqual(self._msg(sends, 0x209),
+                     cc.tesla_can.create_longitudinal_209_bridge(CS.das_long_control, None, cc.jerk_limits))
+    self.assertEqual(self._msg(sends, 0x2B9), cc.tesla_can.create_longitudinal_bridge(CS.das_control, None))
 
   def test_209_jerk_limit_clamps_both_profile_fields(self):
     cc = self.controller(True, alpha_long=False, jerk_limit=True, jerk_min=-3.0, jerk_max=3.0)
@@ -167,7 +170,7 @@ class TestFsdLongChill(unittest.TestCase):
     cc = self.controller(True, alpha_long=False, jerk_limit=False)
     CS = make_cs(jerk_t0t1=-4.2, jerk_t1t2=3.72)
     expected = cc.tesla_can.create_longitudinal_209_bridge(
-      CS.das_long_control, cc._get_fsd_long_chill_accel_max(CS.out.vEgo))
+      CS.das_long_control, None)
     _actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
     self.assertEqual(self._msg(sends, 0x209), expected)
 
