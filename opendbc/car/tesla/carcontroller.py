@@ -52,7 +52,6 @@ class CarController(CarControllerBase):
   KEEP_CLOSE_STOP_SPEED_KPH = 12.0  # Keep Close Stop 进入：<=该值；退出：>该值 (km/h)
   KEEP_CLOSE_STOP_EXIT_LOW_KPH = 0.5  # Keep Close Stop 退出：车速降到该值及以下则交还 Tesla (km/h)
   EARLY_BRAKE_MIN_SPEED_KPH = 20.0  # Early Brake：车速必须大于该值 (km/h)
-  CUSTOM_ACC_SPEED_DEFAULT_KPH = 19
   CUSTOM_ACC_SPEED_MIN_KPH = 5
   CUSTOM_ACC_SPEED_MAX_KPH = 140
   CUSTOM_ACC_SCROLL_FAST_THRESHOLD = 2
@@ -90,7 +89,7 @@ class CarController(CarControllerBase):
     self._keep_close_active = False  # Keep Close Start：开=Comma 写 209；关=转发 Tesla。进入后保持，直到退出条件
     self._keep_close_stop_active = False  # Keep Close Stop：跟停时 Comma 写 209，与 Start 互斥
     self._early_brake_streak = 0  # Early Brake 连续生效次数：断一次归零。用来把加速度从 50% 往 Comma 偏
-    self.custom_acc_speed_kph = self.CUSTOM_ACC_SPEED_DEFAULT_KPH
+    self.custom_acc_speed_kph = None
     self._custom_acc_scroll_active = False
     self._custom_acc_scroll_total = 0
     self._custom_acc_scroll_fast = False
@@ -191,6 +190,15 @@ class CarController(CarControllerBase):
     self._custom_acc_scroll_active = False
     self._custom_acc_scroll_total = 0
     self._custom_acc_scroll_fast = False
+
+  def _update_custom_acc_reference_speed(self, current_speed_ms, speed_limit_ms, assisted_driving_enabled):
+    if assisted_driving_enabled and self.custom_acc_speed_kph is not None:
+      return
+
+    reference_kph = round(max(float(current_speed_ms), float(speed_limit_ms)) * CV.MS_TO_KPH)
+    self.custom_acc_speed_kph = int(np.clip(reference_kph,
+                                            self.CUSTOM_ACC_SPEED_MIN_KPH,
+                                            self.CUSTOM_ACC_SPEED_MAX_KPH))
 
   @staticmethod
   def _decode_custom_acc_scroll_events(scroll_frames):
@@ -408,6 +416,8 @@ class CarController(CarControllerBase):
         self.das_control_counter_last = None
     else:
       self.das_control_counter_last = None
+
+    self._update_custom_acc_reference_speed(CS.out.vEgo, CS.out_sp.speedLimit, CC.enabled)
 
     custom_acc_scroll_active = settings.custom_acc_speed_enabled and not settings.bus1_radar and CC.enabled
     scroll_events = self._decode_custom_acc_scroll_events(CS.custom_acc_scroll_frames) if custom_acc_scroll_active else []

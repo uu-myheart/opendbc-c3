@@ -17,6 +17,25 @@ class TestCustomAccSpeed(unittest.TestCase):
     self.assertEqual(dat, bytes.fromhex("1e0200e00080dfeb"))
     self.assertEqual(dat[1:7], stock[1:7])
 
+  def test_reference_speed_tracks_until_assisted_driving_enabled(self):
+    controller = object.__new__(CarController)
+    controller.custom_acc_speed_kph = None
+
+    controller._update_custom_acc_reference_speed(0.0, 0.0, False)
+    self.assertEqual(controller.custom_acc_speed_kph, 5)
+
+    controller._update_custom_acc_reference_speed(10.0, 50.0 / 3.6, False)
+    self.assertEqual(controller.custom_acc_speed_kph, 50)
+
+    controller._update_custom_acc_reference_speed(20.0, 50.0 / 3.6, False)
+    self.assertEqual(controller.custom_acc_speed_kph, 72)
+
+    controller._update_custom_acc_reference_speed(50.0, 0.0, False)
+    self.assertEqual(controller.custom_acc_speed_kph, 140)
+
+    controller._update_custom_acc_reference_speed(10.0, 30.0 / 3.6, True)
+    self.assertEqual(controller.custom_acc_speed_kph, 140)
+
   def test_scroll_gestures_and_limits(self):
     controller = object.__new__(CarController)
     controller.custom_acc_speed_kph = 19
