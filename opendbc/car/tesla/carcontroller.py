@@ -52,6 +52,7 @@ class CarController(CarControllerBase):
   KEEP_CLOSE_STOP_SPEED_KPH = 12.0  # Keep Close Stop 进入：<=该值；退出：>该值 (km/h)
   KEEP_CLOSE_STOP_EXIT_LOW_KPH = 0.5  # Keep Close Stop 退出：车速降到该值及以下则交还 Tesla (km/h)
   EARLY_BRAKE_MIN_SPEED_KPH = 20.0  # Early Brake：车速必须大于该值 (km/h)
+  STEERING_OUTPUT_MAX_DEG = 359.0
   CUSTOM_ACC_SPEED_MIN_KPH = 5
   CUSTOM_ACC_SPEED_MAX_KPH = 140
   CUSTOM_ACC_SCROLL_FAST_THRESHOLD = 2
@@ -275,6 +276,7 @@ class CarController(CarControllerBase):
 
       apply_angle, steer_enabled = self.coop_steer.update(
         apply_angle, lat_active, self.CP_SP, CS, self.VM, apply_limits=not fsd_bridge_active)
+      apply_angle = float(np.clip(apply_angle, -self.STEERING_OUTPUT_MAX_DEG, self.STEERING_OUTPUT_MAX_DEG))
       self.apply_angle_mixed = apply_angle
 
       if fsd_bridge_active:

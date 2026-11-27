@@ -25,6 +25,7 @@ def make_cs(angle_request=10.0, control_type=2, haptic=1, ap_state=3, v_ego=20.0
   out.steeringTorque = 0.0
   return SimpleNamespace(
     out=out,
+    out_sp=structs.CarStateSP(),
     hands_on_level=0,
     stock_ap_lateral_active=ap_state not in (0, 1, 2) and control_type != 0,
     das_steering_control={
@@ -38,6 +39,7 @@ def make_cs(angle_request=10.0, control_type=2, haptic=1, ap_state=3, v_ego=20.0
 
 def make_cc(lat_active=True, steer_angle=3.0):
   return SimpleNamespace(
+    enabled=lat_active,
     latActive=lat_active,
     actuators=Actuators(steer_angle),
     cruiseControl=SimpleNamespace(cancel=False),
@@ -60,6 +62,7 @@ class TestFsdLatBridge(unittest.TestCase):
       CP_SP.flags |= int(TeslaFlagsSP.FSD_LONG_CHILL)
     cc = CarController(self.dbc_names, self.CP, CP_SP)
     cc._params = None
+    cc.update_params(None)
     return cc
 
   def test_bridge_uses_negated_fsd_angle(self):
@@ -69,6 +72,24 @@ class TestFsdLatBridge(unittest.TestCase):
     self.assertTrue(sends)
     self.assertTrue(cc.fsd_bridge_active)
     self.assertLess(actuators.steeringAngleDeg, 0)
+
+  def test_final_output_is_limited_after_bridge_and_mixing(self):
+    cc = self.controller(bridge=True)
+    CS = make_cs(angle_request=365.35, control_type=1)
+    actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+
+    self.assertEqual(actuators.steeringAngleDeg, -359.0)
+    self.assertEqual(sends[0][0], 0x488)
+    self.assertEqual(self._steer_type(sends), 1)
+
+  def test_final_output_limit_preserves_steering_sign(self):
+    cc = self.controller(bridge=True)
+    CS = make_cs(angle_request=-365.35, control_type=1)
+    actuators, sends = cc.update(make_cc(), SimpleNamespace(), CS, 0)
+
+    self.assertEqual(actuators.steeringAngleDeg, 359.0)
+    self.assertEqual(sends[0][0], 0x488)
+    self.assertEqual(self._steer_type(sends), 1)
 
   def test_no_bridge_uses_comma_angle(self):
     cc = self.controller(bridge=False)
@@ -89,7 +110,7 @@ class TestFsdLatBridge(unittest.TestCase):
   def _steer_type(self, sends):
     addr, dat, _bus = sends[0]
     self.assertEqual(addr, 0x488)
-    return dat[2] >> 6
+    return dat[2] >> 5
 
   def test_bridge_keeps_stock_type_when_lat_inactive(self):
     cc = self.controller(bridge=True)
