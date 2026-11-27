@@ -28,6 +28,9 @@ class CarState(CarStateBase, CarStateExt):
     self.das_long_control = None
     self.das_steering_control = None
     self.das_body_controls = None
+    self.das_status2_raw = None
+    self.das_status2_updated = False
+    self.custom_acc_scroll_frames = []
     self.stock_ap_lateral_active = False
     self.autopilot_state = 0
 

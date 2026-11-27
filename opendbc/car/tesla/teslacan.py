@@ -86,6 +86,22 @@ class TeslaCAN:
     }
     return self.packer.make_can_msg("DAS_longControl", CANBUS.party, values)
 
+  def create_custom_acc_speed(self, stock_status2, target_kph):
+    # T-CAN: DAS_accSpeedLimit is bits 0-8 at 0.4 mph/bit.
+    raw_acc_speed = round(float(target_kph) / 1.609344 / 0.4)
+    dat = bytearray(stock_status2)
+    if len(dat) != 8:
+      raise ValueError("DAS_status2 must be 8 bytes")
+
+    dat[0] = raw_acc_speed & 0xFF
+    dat[1] = (dat[1] & 0xFE) | ((raw_acc_speed >> 8) & 0x01)
+
+    class _ChecksumSignal:
+      start_bit = 56
+
+    dat[7] = tesla_checksum(0x389, _ChecksumSignal(), dat)
+    return 0x389, bytes(dat), CANBUS.party
+
   def create_steering_allowed(self):
     values = {
       "APS_eacAllow": 1,

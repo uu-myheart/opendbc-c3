@@ -25,7 +25,7 @@ def get_safety_CP():
 
 class TeslaSettings:
   def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool, kick_ass: bool, catch_up: bool,
-               keep_close: bool, early_brake: bool):
+               keep_close: bool, early_brake: bool, custom_acc_speed_enabled: bool, bus1_radar: bool):
     self.bridge_lat = bridge_lat
     self.bridge_long = bridge_long
     self.alpha_long = alpha_long
@@ -33,6 +33,8 @@ class TeslaSettings:
     self.catch_up = catch_up  # Catch up 开关：开着才允许近跟低速不套动态上限
     self.keep_close = keep_close  # Keep Close 开关：开着才允许低速贴前车时用 Comma 写 209
     self.early_brake = early_brake  # Early Brake 开关：开着才允许把 209 加速度/目标速度改成 Tesla 与 Comma 的平均值
+    self.custom_acc_speed_enabled = custom_acc_speed_enabled
+    self.bus1_radar = bus1_radar
 
 
 class CarController(CarControllerBase):
@@ -50,6 +52,11 @@ class CarController(CarControllerBase):
   KEEP_CLOSE_STOP_SPEED_KPH = 12.0  # Keep Close Stop 进入：<=该值；退出：>该值 (km/h)
   KEEP_CLOSE_STOP_EXIT_LOW_KPH = 0.5  # Keep Close Stop 退出：车速降到该值及以下则交还 Tesla (km/h)
   EARLY_BRAKE_MIN_SPEED_KPH = 20.0  # Early Brake：车速必须大于该值 (km/h)
+  CUSTOM_ACC_SPEED_DEFAULT_KPH = 19
+  CUSTOM_ACC_SPEED_MIN_KPH = 5
+  CUSTOM_ACC_SPEED_MAX_KPH = 140
+  CUSTOM_ACC_SCROLL_FAST_THRESHOLD = 2
+  CUSTOM_ACC_SCROLL_FAST_STEP_KPH = 5
 
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
@@ -65,7 +72,7 @@ class CarController(CarControllerBase):
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
     self._service_mode_frames_remaining = 0
-    self.settings = TeslaSettings(False, False, False, False, False, False, False)
+    self.settings = TeslaSettings(False, False, False, False, False, False, False, False, False)
     self.update_params(self._params)
     self.jerk_limits = self._load_209_jerk_limits()
 
@@ -83,6 +90,10 @@ class CarController(CarControllerBase):
     self._keep_close_active = False  # Keep Close Start：开=Comma 写 209；关=转发 Tesla。进入后保持，直到退出条件
     self._keep_close_stop_active = False  # Keep Close Stop：跟停时 Comma 写 209，与 Start 互斥
     self._early_brake_streak = 0  # Early Brake 连续生效次数：断一次归零。用来把加速度从 50% 往 Comma 偏
+    self.custom_acc_speed_kph = self.CUSTOM_ACC_SPEED_DEFAULT_KPH
+    self._custom_acc_scroll_active = False
+    self._custom_acc_scroll_total = 0
+    self._custom_acc_scroll_fast = False
     # 正在往曲线靠拢的允许最大加速度；None 表示当前没有在过渡
     self._accel_max_slew = None
 
@@ -99,6 +110,8 @@ class CarController(CarControllerBase):
         False,
         False,
         False,
+        False,
+        False,
       )
     else:
       settings = TeslaSettings(
@@ -109,6 +122,8 @@ class CarController(CarControllerBase):
         bool(params.get_bool("TeslaCatchUp")),
         bool(params.get_bool("TeslaKeepClose")),
         bool(params.get_bool("TeslaEarlyBrake")),
+        bool(params.get_bool("CustomAccSpeedEnabled")),
+        bool(params.get_bool("TeslaBus1Radar")),
       )
     self.settings = settings
     if params is not None and params.get_bool("TeslaServiceModeRequest"):
@@ -171,6 +186,47 @@ class CarController(CarControllerBase):
     else:
       self._accel_max_slew = target
     return self._accel_max_slew
+
+  def _reset_custom_acc_scroll(self):
+    self._custom_acc_scroll_active = False
+    self._custom_acc_scroll_total = 0
+    self._custom_acc_scroll_fast = False
+
+  @staticmethod
+  def _decode_custom_acc_scroll_events(scroll_frames):
+    events = []
+    for dat in scroll_frames:
+      if len(dat) >= 4 and (dat[0] & 0x03) == 1:
+        raw_ticks = dat[3] & 0x3F
+        events.append(raw_ticks - 0x40 if raw_ticks & 0x20 else raw_ticks)
+    return events
+
+  def _process_custom_acc_scroll_events(self, scroll_events, enabled):
+    if not enabled:
+      self._reset_custom_acc_scroll()
+      return
+
+    for ticks in scroll_events:
+      ticks = int(ticks)
+      if ticks != 0:
+        self._custom_acc_scroll_active = True
+        self._custom_acc_scroll_total += ticks
+        self._custom_acc_scroll_fast |= abs(ticks) >= self.CUSTOM_ACC_SCROLL_FAST_THRESHOLD
+        continue
+
+      if not self._custom_acc_scroll_active:
+        continue
+
+      total = self._custom_acc_scroll_total
+      if total != 0:
+        if self._custom_acc_scroll_fast:
+          delta = self.CUSTOM_ACC_SCROLL_FAST_STEP_KPH if total > 0 else -self.CUSTOM_ACC_SCROLL_FAST_STEP_KPH
+        else:
+          delta = total
+        self.custom_acc_speed_kph = int(np.clip(self.custom_acc_speed_kph + delta,
+                                                self.CUSTOM_ACC_SPEED_MIN_KPH,
+                                                self.CUSTOM_ACC_SPEED_MAX_KPH))
+      self._reset_custom_acc_scroll()
 
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
@@ -352,6 +408,14 @@ class CarController(CarControllerBase):
         self.das_control_counter_last = None
     else:
       self.das_control_counter_last = None
+
+    custom_acc_scroll_active = settings.custom_acc_speed_enabled and not settings.bus1_radar and CC.enabled
+    scroll_events = self._decode_custom_acc_scroll_events(CS.custom_acc_scroll_frames) if custom_acc_scroll_active else []
+    self._process_custom_acc_scroll_events(scroll_events, custom_acc_scroll_active)
+
+    custom_acc_bridge_active = settings.custom_acc_speed_enabled and not autopark
+    if custom_acc_bridge_active and CS.das_status2_updated and CS.das_status2_raw is not None:
+      can_sends.append(self.tesla_can.create_custom_acc_speed(CS.das_status2_raw, self.custom_acc_speed_kph))
 
     # TODO: HUD control
     new_actuators = actuators.as_builder()

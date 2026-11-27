@@ -65,6 +65,7 @@ class CANPacket:
 ffi.cdef("""
 void tesla_set_alpha_long_enabled(bool enabled);
 void tesla_set_fsd_bridge_lat(bool enabled);
+void tesla_set_custom_acc_speed_enabled(bool enabled);
 int get_alternative_experience(void);
 int get_desired_angle_last(void);
 void set_honda_bosch_long(bool c);

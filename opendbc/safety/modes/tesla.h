@@ -39,11 +39,13 @@ bool tesla_has_vehicle_bus = false;
 extern uint8_t tesla_mads_screen_button_fingers;
 uint8_t tesla_mads_screen_button_fingers = 0U;
 
-// Runtime flags via USB 0xF4: bit0 = Kill Nag, bit1 = Bridge Long, bit2 = Alpha Long, bit3 = Bridge Lat.
+// Runtime flags via USB 0xF4: bit0 = Kill Nag, bit1 = Bridge Long, bit2 = Alpha Long,
+// bit3 = Bridge Lat, bit4 = custom ACC speed.
 static bool tesla_nag_killer_enabled = false;
 static bool tesla_fsd_long_chill = false;
 static bool tesla_alpha_long_enabled = false;
 static bool tesla_fsd_bridge_lat = false;
+static bool custom_acc_speed_enabled = false;
 static uint8_t tesla_nag_ap_state = 0xFFU;
 static uint8_t tesla_nag_hands_on_require = 0xFFU;
 
@@ -61,6 +63,10 @@ void tesla_set_alpha_long_enabled(bool enabled) {
 
 void tesla_set_fsd_bridge_lat(bool enabled) {
   tesla_fsd_bridge_lat = enabled;
+}
+
+void tesla_set_custom_acc_speed_enabled(bool enabled) {
+  custom_acc_speed_enabled = enabled;
 }
 
 static uint8_t tesla_get_counter(const CANPacket_t *msg) {
@@ -437,6 +443,10 @@ static bool tesla_fwd_hook(int bus_num, int addr) {
   bool block_msg = false;
 
   if (bus_num == 2) {
+    if (custom_acc_speed_enabled && !tesla_autopark && (addr == 0x389)) {
+      block_msg = true;
+    }
+
     if (!tesla_autopark) {
       // APS_eacMonitor
       if (addr == 0x27d) {
@@ -468,6 +478,7 @@ static safety_config tesla_init(uint16_t param) {
     {0x488, 0, 4, .check_relay = true, .disable_static_blocking = true},  // DAS_steeringControl
     {0x2b9, 0, 8, .check_relay = true, .disable_static_blocking = true},  // DAS_control
     {0x209, 0, 8, .check_relay = true, .disable_static_blocking = true},  // DAS_longControl stack 3
+    {0x389, 0, 8, .check_relay = true, .disable_static_blocking = true},  // DAS_status2 custom ACC speed
     {0x27D, 0, 3, .check_relay = true, .disable_static_blocking = true},  // APS_eacMonitor
     {0x370, 2, 8, .check_relay = false},                                  // EPAS3S_sysStatus counter+1 echo
     {0x3E9, 1, 8, .check_relay = false},                                  // DAS_bodyControls cancel turn

@@ -13,6 +13,21 @@ class CarInterface(CarInterfaceBase):
   CarController = CarController
   RadarInterface = RadarInterface
 
+  def update(self, can_packets):
+    self.CS.das_status2_updated = False
+    self.CS.custom_acc_scroll_frames = []
+    custom_acc_speed_active = self.CC.settings.custom_acc_speed_enabled and not self.CC.settings.bus1_radar
+    for _, packets in can_packets:
+      for address, dat, src in packets:
+        if address == 0x389 and src == CANBUS.autopilot_party:
+          self.CS.das_status2_raw = bytes(dat)
+          self.CS.das_status2_updated = True
+        elif address == 0x3C2 and src == CANBUS.vehicle and custom_acc_speed_active:
+          # BUS 1 may carry radar data, so only collect this payload while the
+          # ACC Speed feature is enabled and BUS 1 is explicitly in vehicle mode.
+          self.CS.custom_acc_scroll_frames.append(bytes(dat))
+    return super().update(can_packets)
+
   @staticmethod
   def _get_params(ret: structs.CarParams, candidate, fingerprint, car_fw, alpha_long, is_release, docs) -> structs.CarParams:
     ret.brand = "tesla"

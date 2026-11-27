@@ -69,7 +69,7 @@ BO_ 905 DAS_status2: 8 PARTY
  SG_ DAS_activationFailureStatus : 14|2@1+ (1,0) [0|2] ""  aps
  SG_ DAS_pmmLoggingRequest : 13|1@1+ (1,0) [0|1] ""  aps
  SG_ DAS_pmmObstacleSeverity : 10|3@1+ (1,0) [0|7] ""  aps
- SG_ DAS_accSpeedLimit : 0|10@1+ (0.4,0) [0|204.6] "mph"  aps
+ SG_ DAS_accSpeedLimit : 0|9@1+ (0.4,0) [0|204.4] "mph"  aps
 
 BO_ 264 DI_torque: 8 PARTY
  SG_ DI_axleSpeed : 40|16@1- (0.1,0.0) [-2750|2750] "RPM"  epas3s
@@ -423,7 +423,7 @@ VAL_ 905 DAS_pmmUltrasonicsFaultReason 2 "PMM_ULTRASONICS_BLOCKED_REAR" 0 "PMM_U
 VAL_ 905 DAS_activationFailureStatus 0 "LC_ACTIVATION_IDLE" 2 "LC_ACTIVATION_FAILED_2" 1 "LC_ACTIVATION_FAILED_1" ;
 VAL_ 905 DAS_pmmLoggingRequest 0 "FALSE" 1 "TRUE" ;
 VAL_ 905 DAS_pmmObstacleSeverity 5 "PMM_CRASH_FRONT" 0 "PMM_NONE" 2 "PMM_IMMINENT_FRONT" 4 "PMM_CRASH_REAR" 1 "PMM_IMMINENT_REAR" 6 "PMM_ACCEL_LIMIT" 7 "PMM_SNA" 3 "PMM_BRAKE_REQUEST" ;
-VAL_ 905 DAS_accSpeedLimit 1023 "SNA" 0 "NONE" ;
+VAL_ 905 DAS_accSpeedLimit 511 "SNA" 0 "NONE" ;
 VAL_ 264 DI_axleSpeed -32768 "SNA" ;
 VAL_ 264 DI_torqueActual -4096 "SNA" ;
 VAL_ 264 DI_torqueCommand -4096 "SNA" ;

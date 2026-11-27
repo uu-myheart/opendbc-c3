@@ -20,6 +20,7 @@ MSG_DAS_steeringControl = 0x488
 MSG_APS_eacMonitor = 0x27d
 MSG_DAS_Control = 0x2b9
 MSG_DAS_LongControl = 0x209
+MSG_DAS_Status2 = 0x389
 MSG_EPAS_Sys_Status = 0x370
 MSG_DAS_Status = 0x39B
 MSG_DAS_Body_Controls = 0x3E9
@@ -35,10 +36,12 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
   DBC = "tesla_model3_party"
   SAFETY_MODEL = CarParams.SafetyModel.tesla
 
-  RELAY_MALFUNCTION_ADDRS = {0: (MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control, MSG_DAS_LongControl)}
+  RELAY_MALFUNCTION_ADDRS = {
+    0: (MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control, MSG_DAS_LongControl, MSG_DAS_Status2),
+  }
   FWD_BLACKLISTED_ADDRS = {2: [MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control]}
   TX_MSGS = [[MSG_DAS_steeringControl, 0], [MSG_APS_eacMonitor, 0], [MSG_DAS_Control, 0],
-             [MSG_DAS_LongControl, 0], [MSG_EPAS_Sys_Status, 2], [MSG_DAS_Body_Controls, 1]]
+             [MSG_DAS_LongControl, 0], [MSG_DAS_Status2, 0], [MSG_EPAS_Sys_Status, 2], [MSG_DAS_Body_Controls, 1]]
 
   STANDSTILL_THRESHOLD = 0.1
   GAS_PRESSED_THRESHOLD = 3
@@ -82,6 +85,7 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     self.safety.tesla_set_nag_killer_enabled(True)
     self.safety.tesla_set_alpha_long_enabled(True)
     self.safety.tesla_set_fsd_bridge_lat(False)
+    self.safety.tesla_set_custom_acc_speed_enabled(False)
 
   def _angle_cmd_msg(self, angle: float, state: bool | int, increment_timer: bool = True, bus: int = 0):
     # If FSD 14, translate steer control type to new flipped definition
@@ -107,6 +111,19 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
 
     self.safety.tesla_set_fsd_bridge_lat(True)
     self.assertTrue(self._tx(angle_cmd))
+
+  def test_custom_acc_speed_forwarding(self):
+    self.safety.tesla_set_custom_acc_speed_enabled(True)
+
+    # Panda starts with Autopark assumed active, so stock 0x389 passes through.
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Status2))
+
+    self._rx(self._pcm_status_msg(False, 0))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Status2))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, MSG_DAS_Status2))
+
+    self._rx(self._pcm_status_msg(False, self.autopark_states["ACTIVE"]))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Status2))
 
   def test_epas_echo_tx_whitelist(self):
     self.assertTrue(self._rx(self._pcm_status_msg(False)))

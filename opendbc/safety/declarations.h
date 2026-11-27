@@ -241,6 +241,7 @@ bool safety_tx_hook(CANPacket_t *msg);
 bool safety_inject_hook(const CANPacket_t *rx, CANPacket_t *tx, uint8_t *tx_bus);
 void tesla_set_nag_killer_enabled(bool enabled);
 void tesla_set_fsd_long_chill(bool enabled);
+void tesla_set_custom_acc_speed_enabled(bool enabled);
 int to_signed(int d, int bits);
 void update_sample(struct sample_t *sample, int sample_new);
 bool get_longitudinal_allowed(void);
