@@ -21,20 +21,30 @@ class TestCustomAccSpeed(unittest.TestCase):
     controller = object.__new__(CarController)
     controller.custom_acc_speed_kph = None
 
-    controller._update_custom_acc_reference_speed(0.0, 0.0, False)
+    controller._update_custom_acc_reference_speed(0.0, 0.0, False, 5)
     self.assertEqual(controller.custom_acc_speed_kph, 5)
 
-    controller._update_custom_acc_reference_speed(10.0, 50.0 / 3.6, False)
+    controller._update_custom_acc_reference_speed(10.0, 50.0 / 3.6, False, 5)
     self.assertEqual(controller.custom_acc_speed_kph, 50)
 
-    controller._update_custom_acc_reference_speed(20.0, 50.0 / 3.6, False)
+    controller._update_custom_acc_reference_speed(20.0, 50.0 / 3.6, False, 5)
     self.assertEqual(controller.custom_acc_speed_kph, 72)
 
-    controller._update_custom_acc_reference_speed(50.0, 0.0, False)
+    controller._update_custom_acc_reference_speed(50.0, 0.0, False, 5)
     self.assertEqual(controller.custom_acc_speed_kph, 140)
 
-    controller._update_custom_acc_reference_speed(10.0, 30.0 / 3.6, True)
+    controller._update_custom_acc_reference_speed(10.0, 30.0 / 3.6, True, 5)
     self.assertEqual(controller.custom_acc_speed_kph, 140)
+
+  def test_reference_speed_uses_custom_minimum(self):
+    controller = object.__new__(CarController)
+    controller.custom_acc_speed_kph = None
+
+    controller._update_custom_acc_reference_speed(10.0, 30.0 / 3.6, False, 60)
+    self.assertEqual(controller.custom_acc_speed_kph, 60)
+
+    controller._update_custom_acc_reference_speed(20.0, 0.0, False, 60)
+    self.assertEqual(controller.custom_acc_speed_kph, 72)
 
   def test_scroll_gestures_and_limits(self):
     controller = object.__new__(CarController)

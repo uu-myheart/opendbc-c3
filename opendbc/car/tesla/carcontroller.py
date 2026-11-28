@@ -25,7 +25,8 @@ def get_safety_CP():
 
 class TeslaSettings:
   def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool, kick_ass: bool, catch_up: bool,
-               keep_close: bool, early_brake: bool, custom_acc_speed_enabled: bool, bus1_radar: bool):
+               keep_close: bool, early_brake: bool, custom_acc_speed_enabled: bool,
+               custom_acc_min_enabled: bool, custom_acc_min_kph: int, bus1_radar: bool):
     self.bridge_lat = bridge_lat
     self.bridge_long = bridge_long
     self.alpha_long = alpha_long
@@ -34,6 +35,8 @@ class TeslaSettings:
     self.keep_close = keep_close  # Keep Close 开关：开着才允许低速贴前车时用 Comma 写 209
     self.early_brake = early_brake  # Early Brake 开关：开着才允许把 209 加速度/目标速度改成 Tesla 与 Comma 的平均值
     self.custom_acc_speed_enabled = custom_acc_speed_enabled
+    self.custom_acc_min_enabled = custom_acc_min_enabled
+    self.custom_acc_min_kph = custom_acc_min_kph
     self.bus1_radar = bus1_radar
 
 
@@ -72,7 +75,7 @@ class CarController(CarControllerBase):
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
     self._service_mode_frames_remaining = 0
-    self.settings = TeslaSettings(False, False, False, False, False, False, False, False, False)
+    self.settings = TeslaSettings(False, False, False, False, False, False, False, False, True, 60, False)
     self.update_params(self._params)
     self.jerk_limits = self._load_209_jerk_limits()
 
@@ -111,6 +114,8 @@ class CarController(CarControllerBase):
         False,
         False,
         False,
+        True,
+        60,
         False,
       )
     else:
@@ -123,6 +128,9 @@ class CarController(CarControllerBase):
         bool(params.get_bool("TeslaKeepClose")),
         bool(params.get_bool("TeslaEarlyBrake")),
         bool(params.get_bool("CustomAccSpeedEnabled")),
+        bool(params.get_bool("CustomAccMinEnabled")),
+        int(np.clip(params.get("CustomAccMinKph", return_default=True),
+                    self.CUSTOM_ACC_SPEED_MIN_KPH, self.CUSTOM_ACC_SPEED_MAX_KPH)),
         bool(params.get_bool("TeslaBus1Radar")),
       )
     self.settings = settings
@@ -192,13 +200,13 @@ class CarController(CarControllerBase):
     self._custom_acc_scroll_total = 0
     self._custom_acc_scroll_fast = False
 
-  def _update_custom_acc_reference_speed(self, current_speed_ms, speed_limit_ms, assisted_driving_enabled):
+  def _update_custom_acc_reference_speed(self, current_speed_ms, speed_limit_ms, assisted_driving_enabled, min_speed_kph):
     if assisted_driving_enabled and self.custom_acc_speed_kph is not None:
       return
 
     reference_kph = round(max(float(current_speed_ms), float(speed_limit_ms)) * CV.MS_TO_KPH)
     self.custom_acc_speed_kph = int(np.clip(reference_kph,
-                                            self.CUSTOM_ACC_SPEED_MIN_KPH,
+                                            min_speed_kph,
                                             self.CUSTOM_ACC_SPEED_MAX_KPH))
 
   @staticmethod
@@ -419,7 +427,8 @@ class CarController(CarControllerBase):
     else:
       self.das_control_counter_last = None
 
-    self._update_custom_acc_reference_speed(CS.out.vEgo, CS.out_sp.speedLimit, CC.enabled)
+    reference_min_kph = settings.custom_acc_min_kph if settings.custom_acc_min_enabled else self.CUSTOM_ACC_SPEED_MIN_KPH
+    self._update_custom_acc_reference_speed(CS.out.vEgo, CS.out_sp.speedLimit, CC.enabled, reference_min_kph)
 
     custom_acc_scroll_active = settings.custom_acc_speed_enabled and not settings.bus1_radar and CC.enabled
     scroll_events = self._decode_custom_acc_scroll_events(CS.custom_acc_scroll_frames) if custom_acc_scroll_active else []
