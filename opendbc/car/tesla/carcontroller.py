@@ -362,9 +362,9 @@ class CarController(CarControllerBase):
         self._keep_close_stop_active = True
       keep_close_stop_active = self._keep_close_stop_active
       kick_ass_active = (settings.kick_ass and not CC_SP.kickAssNavigationBlocked and
-                         not CC_SP.leadOne.status and cruise_speed >= 74.0 and
+                         not CC_SP.leadOne.status and cruise_speed >= 80.0 and
                          current_speed < cruise_speed and
-                         current_speed > 30.0 and
+                         current_speed > 70.0 and
                          abs(CS.out.steeringAngleDeg) <= self.KICK_ASS_MAX_STEER_DEG and
                          not blinker_on and
                          -0.2 < stock_accel <= 0.04 and CS.comma2B9Accel > stock_accel and CS.comma2B9Accel > 0.0)
