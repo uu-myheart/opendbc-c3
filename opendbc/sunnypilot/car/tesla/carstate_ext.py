@@ -30,6 +30,9 @@ class CarStateExt:
     self.keepCloseActive = False
     self.keepCloseStopActive = False
     self.earlyBrakeActive = False
+    self.autoSpeedDecreaseVisible = False
+    self.autoSpeedDecreaseActive = False
+    self.autoSpeedDecreaseStartDistanceMeters = 0
 
   def update(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
     if self.CP_SP.flags & TeslaFlagsSP.HAS_VEHICLE_BUS:
@@ -74,6 +77,9 @@ class CarStateExt:
     ret_sp.keepCloseActive = self.keepCloseActive
     ret_sp.keepCloseStopActive = self.keepCloseStopActive
     ret_sp.earlyBrakeActive = self.earlyBrakeActive
+    ret_sp.autoSpeedDecreaseVisible = self.autoSpeedDecreaseVisible
+    ret_sp.autoSpeedDecreaseActive = self.autoSpeedDecreaseActive
+    ret_sp.autoSpeedDecreaseStartDistanceMeters = self.autoSpeedDecreaseStartDistanceMeters
 
     speed_units = self.can_define.dv["DI_state"]["DI_speedUnits"].get(int(cp_party.vl["DI_state"]["DI_speedUnits"]), None)
     speed_limit = cp_ap_party.vl["DAS_status"]["DAS_fusedSpeedLimit"]

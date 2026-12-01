@@ -183,3 +183,6 @@ class CarStateSP:
   keepCloseActive: bool = auto_field()
   keepCloseStopActive: bool = auto_field()
   earlyBrakeActive: bool = auto_field()
+  autoSpeedDecreaseVisible: bool = auto_field()
+  autoSpeedDecreaseActive: bool = auto_field()
+  autoSpeedDecreaseStartDistanceMeters: int = auto_field()

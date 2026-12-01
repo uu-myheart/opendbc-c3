@@ -96,6 +96,72 @@ class TestCustomAccSpeed(unittest.TestCase):
     controller._process_custom_acc_auto_speed_increase(100.0 / 3.6, True)
     self.assertEqual(controller.custom_acc_speed_kph, 50)
 
+  @staticmethod
+  def _auto_speed_decrease_controller(target_kph=90):
+    controller = object.__new__(CarController)
+    controller.custom_acc_speed_kph = target_kph
+    controller._custom_acc_auto_speed_decrease_visible = False
+    controller._custom_acc_auto_speed_decrease_active = False
+    controller._custom_acc_auto_speed_decrease_target_kph = 0
+    controller._custom_acc_auto_speed_decrease_step_count = 0
+    controller._custom_acc_auto_speed_decrease_start_distance_m = 0
+    return controller
+
+  def test_auto_speed_decrease_waits_for_start_distance_then_uses_100_cycles(self):
+    controller = self._auto_speed_decrease_controller()
+
+    controller._process_custom_acc_auto_speed_decrease(True, 70, 700, 200, True)
+    self.assertTrue(controller._custom_acc_auto_speed_decrease_visible)
+    self.assertFalse(controller._custom_acc_auto_speed_decrease_active)
+    self.assertEqual(controller._custom_acc_auto_speed_decrease_start_distance_m, 644)
+
+    controller._process_custom_acc_auto_speed_decrease(True, 70, 644, 200, True)
+    self.assertTrue(controller._custom_acc_auto_speed_decrease_active)
+    self.assertEqual(controller._custom_acc_auto_speed_decrease_target_kph, 70)
+
+    for _ in range(99):
+      controller._process_custom_acc_auto_speed_decrease(True, 70, 600, 200, True)
+    self.assertEqual(controller.custom_acc_speed_kph, 90)
+
+    controller._process_custom_acc_auto_speed_decrease(True, 70, 600, 200, True)
+    self.assertEqual(controller.custom_acc_speed_kph, 89)
+
+  def test_auto_speed_decrease_uses_saved_target_while_active(self):
+    controller = self._auto_speed_decrease_controller(target_kph=71)
+    controller._process_custom_acc_auto_speed_decrease(True, 70, 0, 200, True)
+    self.assertTrue(controller._custom_acc_auto_speed_decrease_active)
+
+    for _ in range(100):
+      controller._process_custom_acc_auto_speed_decrease(True, 40, 0, 200, True)
+
+    self.assertEqual(controller.custom_acc_speed_kph, 70)
+    self.assertFalse(controller._custom_acc_auto_speed_decrease_active)
+    self.assertFalse(controller._custom_acc_auto_speed_decrease_visible)
+
+  def test_auto_speed_decrease_requires_enabled_valid_camera_and_higher_target(self):
+    cases = [
+      (False, 70, 100, 200, True),
+      (True, 70, 100, 200, False),
+      (True, 90, 100, 200, True),
+    ]
+    for camera_valid, limit_kph, distance_m, margin_m, enabled in cases:
+      with self.subTest(camera_valid=camera_valid, limit_kph=limit_kph, enabled=enabled):
+        controller = self._auto_speed_decrease_controller()
+        controller._process_custom_acc_auto_speed_decrease(
+          camera_valid, limit_kph, distance_m, margin_m, enabled
+        )
+        self.assertFalse(controller._custom_acc_auto_speed_decrease_visible)
+        self.assertFalse(controller._custom_acc_auto_speed_decrease_active)
+
+  def test_auto_speed_decrease_exits_when_camera_becomes_invalid(self):
+    controller = self._auto_speed_decrease_controller()
+    controller._process_custom_acc_auto_speed_decrease(True, 70, 0, 200, True)
+    self.assertTrue(controller._custom_acc_auto_speed_decrease_active)
+
+    controller._process_custom_acc_auto_speed_decrease(False, 0, 0, 200, True)
+    self.assertFalse(controller._custom_acc_auto_speed_decrease_active)
+    self.assertEqual(controller._custom_acc_auto_speed_decrease_start_distance_m, 0)
+
   def test_scroll_gestures_and_limits(self):
     controller = object.__new__(CarController)
     controller.custom_acc_speed_kph = 19
