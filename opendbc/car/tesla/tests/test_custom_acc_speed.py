@@ -55,6 +55,47 @@ class TestCustomAccSpeed(unittest.TestCase):
     selected = CarController._select_custom_acc_speed_limit(can_limit_ms, False, 80)
     self.assertAlmostEqual(selected, can_limit_ms)
 
+  def test_auto_speed_increase_uses_map_speed_rising_edge(self):
+    controller = object.__new__(CarController)
+    controller.custom_acc_speed_kph = 40
+    controller._custom_acc_auto_speed_increase_previous_map_kph = None
+
+    controller._process_custom_acc_auto_speed_increase(40.0 / 3.6, True)
+    self.assertEqual(controller.custom_acc_speed_kph, 40)
+
+    controller._process_custom_acc_auto_speed_increase(60.0 / 3.6, True)
+    self.assertEqual(controller.custom_acc_speed_kph, 60)
+
+    controller._process_custom_acc_auto_speed_increase(50.0 / 3.6, True)
+    self.assertEqual(controller.custom_acc_speed_kph, 60)
+
+  def test_auto_speed_increase_does_not_override_manual_scroll_without_new_rise(self):
+    controller = object.__new__(CarController)
+    controller.custom_acc_speed_kph = 40
+    controller._custom_acc_auto_speed_increase_previous_map_kph = 60
+
+    controller._process_custom_acc_auto_speed_increase(60.0 / 3.6, True)
+    self.assertEqual(controller.custom_acc_speed_kph, 40)
+
+  def test_auto_speed_increase_tracks_baseline_while_inactive_and_resets_on_invalid_limit(self):
+    controller = object.__new__(CarController)
+    controller.custom_acc_speed_kph = 40
+    controller._custom_acc_auto_speed_increase_previous_map_kph = 40
+
+    controller._process_custom_acc_auto_speed_increase(60.0 / 3.6, False)
+    self.assertEqual(controller.custom_acc_speed_kph, 40)
+    self.assertEqual(controller._custom_acc_auto_speed_increase_previous_map_kph, 60)
+
+    controller._process_custom_acc_auto_speed_increase(80.0 / 3.6, True)
+    self.assertEqual(controller.custom_acc_speed_kph, 80)
+
+    controller._process_custom_acc_auto_speed_increase(0.0, True)
+    self.assertIsNone(controller._custom_acc_auto_speed_increase_previous_map_kph)
+
+    controller.custom_acc_speed_kph = 50
+    controller._process_custom_acc_auto_speed_increase(100.0 / 3.6, True)
+    self.assertEqual(controller.custom_acc_speed_kph, 50)
+
   def test_scroll_gestures_and_limits(self):
     controller = object.__new__(CarController)
     controller.custom_acc_speed_kph = 19

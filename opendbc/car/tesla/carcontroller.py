@@ -26,7 +26,8 @@ def get_safety_CP():
 class TeslaSettings:
   def __init__(self, bridge_lat: bool, bridge_long: bool, alpha_long: bool, kick_ass: bool, catch_up: bool,
                keep_close: bool, early_brake: bool, custom_acc_speed_enabled: bool,
-               custom_acc_min_enabled: bool, custom_acc_min_kph: int, bus1_radar: bool):
+               custom_acc_min_enabled: bool, custom_acc_min_kph: int,
+               custom_acc_auto_speed_increase_enabled: bool, bus1_radar: bool):
     self.bridge_lat = bridge_lat
     self.bridge_long = bridge_long
     self.alpha_long = alpha_long
@@ -37,6 +38,7 @@ class TeslaSettings:
     self.custom_acc_speed_enabled = custom_acc_speed_enabled
     self.custom_acc_min_enabled = custom_acc_min_enabled
     self.custom_acc_min_kph = custom_acc_min_kph
+    self.custom_acc_auto_speed_increase_enabled = custom_acc_auto_speed_increase_enabled
     self.bus1_radar = bus1_radar
 
 
@@ -75,7 +77,7 @@ class CarController(CarControllerBase):
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
     self._service_mode_frames_remaining = 0
-    self.settings = TeslaSettings(False, False, False, False, False, False, False, False, True, 60, False)
+    self.settings = TeslaSettings(False, False, False, False, False, False, False, False, True, 60, False, False)
     self.update_params(self._params)
     self.jerk_limits = self._load_209_jerk_limits()
 
@@ -94,6 +96,7 @@ class CarController(CarControllerBase):
     self._keep_close_stop_active = False  # Keep Close Stop：跟停时 Comma 写 209，与 Start 互斥
     self._early_brake_streak = 0  # Early Brake 连续生效次数：断一次归零。用来把加速度从 50% 往 Comma 偏
     self.custom_acc_speed_kph = None
+    self._custom_acc_auto_speed_increase_previous_map_kph = None
     self._custom_acc_scroll_active = False
     self._custom_acc_scroll_total = 0
     self._custom_acc_scroll_fast = False
@@ -117,6 +120,7 @@ class CarController(CarControllerBase):
         True,
         60,
         False,
+        False,
       )
     else:
       settings = TeslaSettings(
@@ -131,6 +135,7 @@ class CarController(CarControllerBase):
         bool(params.get_bool("CustomAccMinEnabled")),
         int(np.clip(params.get("CustomAccMinKph", return_default=True),
                     self.CUSTOM_ACC_SPEED_MIN_KPH, self.CUSTOM_ACC_SPEED_MAX_KPH)),
+        bool(params.get_bool("CustomAccAutoSpeedIncreaseEnabled")),
         bool(params.get_bool("TeslaBus1Radar")),
       )
     self.settings = settings
@@ -214,6 +219,20 @@ class CarController(CarControllerBase):
     if amap_camera_valid:
       return float(amap_camera_limit_kph) * CV.KPH_TO_MS
     return float(can_speed_limit_ms)
+
+  def _process_custom_acc_auto_speed_increase(self, effective_speed_limit_ms, enabled):
+    map_speed_kph = round(float(effective_speed_limit_ms) * CV.MS_TO_KPH)
+    if map_speed_kph <= 0:
+      self._custom_acc_auto_speed_increase_previous_map_kph = None
+      return
+
+    map_speed_kph = int(np.clip(map_speed_kph, 1, self.CUSTOM_ACC_SPEED_MAX_KPH))
+    previous_map_kph = self._custom_acc_auto_speed_increase_previous_map_kph
+    if (enabled and previous_map_kph is not None and
+        map_speed_kph > previous_map_kph and map_speed_kph > self.custom_acc_speed_kph):
+      self.custom_acc_speed_kph = map_speed_kph
+
+    self._custom_acc_auto_speed_increase_previous_map_kph = map_speed_kph
 
   @staticmethod
   def _decode_custom_acc_scroll_events(scroll_frames):
@@ -440,6 +459,10 @@ class CarController(CarControllerBase):
       getattr(CC_SP, "amapSpeedCameraLimitKph", 0),
     )
     self._update_custom_acc_reference_speed(CS.out.vEgo, effective_speed_limit_ms, CC.enabled, reference_min_kph)
+
+    custom_acc_auto_speed_increase_active = (settings.custom_acc_speed_enabled and
+                                             settings.custom_acc_auto_speed_increase_enabled and CC.enabled)
+    self._process_custom_acc_auto_speed_increase(effective_speed_limit_ms, custom_acc_auto_speed_increase_active)
 
     custom_acc_scroll_active = settings.custom_acc_speed_enabled and not settings.bus1_radar and CC.enabled
     scroll_events = self._decode_custom_acc_scroll_events(CS.custom_acc_scroll_frames) if custom_acc_scroll_active else []
