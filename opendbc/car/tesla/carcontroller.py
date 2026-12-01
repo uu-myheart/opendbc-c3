@@ -210,6 +210,12 @@ class CarController(CarControllerBase):
                                             self.CUSTOM_ACC_SPEED_MAX_KPH))
 
   @staticmethod
+  def _select_custom_acc_speed_limit(can_speed_limit_ms, amap_camera_valid, amap_camera_limit_kph):
+    if amap_camera_valid:
+      return float(amap_camera_limit_kph) * CV.KPH_TO_MS
+    return float(can_speed_limit_ms)
+
+  @staticmethod
   def _decode_custom_acc_scroll_events(scroll_frames):
     events = []
     for dat in scroll_frames:
@@ -428,7 +434,12 @@ class CarController(CarControllerBase):
       self.das_control_counter_last = None
 
     reference_min_kph = settings.custom_acc_min_kph if settings.custom_acc_min_enabled else self.CUSTOM_ACC_SPEED_MIN_KPH
-    self._update_custom_acc_reference_speed(CS.out.vEgo, CS.out_sp.speedLimit, CC.enabled, reference_min_kph)
+    effective_speed_limit_ms = self._select_custom_acc_speed_limit(
+      CS.out_sp.speedLimit,
+      getattr(CC_SP, "amapSpeedCameraValid", False),
+      getattr(CC_SP, "amapSpeedCameraLimitKph", 0),
+    )
+    self._update_custom_acc_reference_speed(CS.out.vEgo, effective_speed_limit_ms, CC.enabled, reference_min_kph)
 
     custom_acc_scroll_active = settings.custom_acc_speed_enabled and not settings.bus1_radar and CC.enabled
     scroll_events = self._decode_custom_acc_scroll_events(CS.custom_acc_scroll_frames) if custom_acc_scroll_active else []

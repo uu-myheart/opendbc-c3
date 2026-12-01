@@ -46,6 +46,15 @@ class TestCustomAccSpeed(unittest.TestCase):
     controller._update_custom_acc_reference_speed(20.0, 0.0, False, 60)
     self.assertEqual(controller.custom_acc_speed_kph, 72)
 
+  def test_amap_camera_speed_limit_has_priority_over_can_limit(self):
+    can_limit_ms = 100.0 / 3.6
+
+    selected = CarController._select_custom_acc_speed_limit(can_limit_ms, True, 80)
+    self.assertAlmostEqual(selected, 80.0 / 3.6)
+
+    selected = CarController._select_custom_acc_speed_limit(can_limit_ms, False, 80)
+    self.assertAlmostEqual(selected, can_limit_ms)
+
   def test_scroll_gestures_and_limits(self):
     controller = object.__new__(CarController)
     controller.custom_acc_speed_kph = 19

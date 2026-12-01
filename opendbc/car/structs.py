@@ -146,6 +146,9 @@ class CarControlSP:
   intelligentCruiseButtonManagement: 'IntelligentCruiseButtonManagement' = field(default_factory=lambda: IntelligentCruiseButtonManagement())
   cancelFsdAutoTurnSignal: bool = auto_field()
   kickAssNavigationBlocked: bool = auto_field()
+  amapSpeedCameraValid: bool = auto_field()
+  amapSpeedCameraLimitKph: int = auto_field()
+  amapSpeedCameraDistanceMeters: int = auto_field()
 
   @auto_dataclass
   class Param:
