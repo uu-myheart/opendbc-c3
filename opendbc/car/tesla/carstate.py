@@ -31,6 +31,8 @@ class CarState(CarStateBase, CarStateExt):
     self.das_status2_raw = None
     self.das_status2_updated = False
     self.custom_acc_scroll_frames = []
+    # Wheel deltas received from the separate RP2040 USB process for this card cycle.
+    self.rp2040_scroll_deltas = []
     self.stock_ap_lateral_active = False
     self.autopilot_state = 0
 

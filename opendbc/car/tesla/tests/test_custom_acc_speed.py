@@ -192,6 +192,24 @@ class TestCustomAccSpeed(unittest.TestCase):
     controller._process_custom_acc_scroll_events([-7, 0], True)
     self.assertEqual(controller.custom_acc_speed_kph, 5)
 
+  def test_rp2040_scroll_deltas_and_limits(self):
+    controller = object.__new__(CarController)
+    controller.custom_acc_speed_kph = 50
+
+    controller._process_rp2040_scroll_deltas([1, 5], False)
+    self.assertEqual(controller.custom_acc_speed_kph, 50)
+
+    controller._process_rp2040_scroll_deltas([1, 5, -1], True)
+    self.assertEqual(controller.custom_acc_speed_kph, 55)
+
+    controller.custom_acc_speed_kph = 139
+    controller._process_rp2040_scroll_deltas([5], True)
+    self.assertEqual(controller.custom_acc_speed_kph, 140)
+
+    controller.custom_acc_speed_kph = 6
+    controller._process_rp2040_scroll_deltas([-5], True)
+    self.assertEqual(controller.custom_acc_speed_kph, 5)
+
 
 if __name__ == "__main__":
   unittest.main()

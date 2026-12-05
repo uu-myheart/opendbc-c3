@@ -29,7 +29,7 @@ class TeslaSettings:
                custom_acc_min_enabled: bool, custom_acc_min_kph: int,
                custom_acc_auto_speed_increase_enabled: bool,
                custom_acc_auto_speed_decrease_enabled: bool, custom_acc_auto_speed_decrease_margin_m: int,
-               bus1_radar: bool):
+               bus1_radar: bool, rp2040_scroll_enabled: bool):
     self.bridge_lat = bridge_lat
     self.bridge_long = bridge_long
     self.alpha_long = alpha_long
@@ -44,6 +44,8 @@ class TeslaSettings:
     self.custom_acc_auto_speed_decrease_enabled = custom_acc_auto_speed_decrease_enabled
     self.custom_acc_auto_speed_decrease_margin_m = custom_acc_auto_speed_decrease_margin_m
     self.bus1_radar = bus1_radar
+    # UI-controlled gate for USB wheel events; ACC Speed and CC.enabled also gate application.
+    self.rp2040_scroll_enabled = rp2040_scroll_enabled
 
 
 class CarController(CarControllerBase):
@@ -81,7 +83,7 @@ class CarController(CarControllerBase):
     self.tesla_can = TeslaCAN(CP, self.packer, vehicle_packer)
     self._params = Params() if Params is not None else None
     self._service_mode_frames_remaining = 0
-    self.settings = TeslaSettings(False, False, False, False, False, False, False, False, True, 60, False, False, 200, False)
+    self.settings = TeslaSettings(False, False, False, False, False, False, False, False, True, 60, False, False, 200, False, False)
     self.update_params(self._params)
     self.jerk_limits = self._load_209_jerk_limits()
 
@@ -132,6 +134,7 @@ class CarController(CarControllerBase):
         False,
         200,
         False,
+        False,
       )
     else:
       settings = TeslaSettings(
@@ -150,6 +153,7 @@ class CarController(CarControllerBase):
         bool(params.get_bool("CustomAccAutoSpeedDecreaseEnabled")),
         int(np.clip(params.get("CustomAccAutoSpeedDecreaseMarginM", return_default=True), 0, 500)),
         bool(params.get_bool("TeslaBus1Radar")),
+        bool(params.get_bool("RP2040ScrollEnabled")),
       )
     self.settings = settings
     if params is not None and params.get_bool("TeslaServiceModeRequest"):
@@ -331,6 +335,15 @@ class CarController(CarControllerBase):
                                                 self.CUSTOM_ACC_SPEED_MIN_KPH,
                                                 self.CUSTOM_ACC_SPEED_MAX_KPH))
       self._reset_custom_acc_scroll()
+
+  def _process_rp2040_scroll_deltas(self, deltas, enabled):
+    """Apply each completed RP2040 gesture to the sole target speed, clamped to 5–140 km/h."""
+    if not enabled:
+      return
+    for delta in deltas:
+      self.custom_acc_speed_kph = int(np.clip(self.custom_acc_speed_kph + delta,
+                                              self.CUSTOM_ACC_SPEED_MIN_KPH,
+                                              self.CUSTOM_ACC_SPEED_MAX_KPH))
 
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
@@ -542,6 +555,11 @@ class CarController(CarControllerBase):
     custom_acc_scroll_active = settings.custom_acc_speed_enabled and not settings.bus1_radar and CC.enabled
     scroll_events = self._decode_custom_acc_scroll_events(CS.custom_acc_scroll_frames) if custom_acc_scroll_active else []
     self._process_custom_acc_scroll_events(scroll_events, custom_acc_scroll_active)
+    # Keep USB wheel adjustment after automatic speed changes, before emitting 0x389.
+    self._process_rp2040_scroll_deltas(
+      CS.rp2040_scroll_deltas,
+      settings.custom_acc_speed_enabled and settings.rp2040_scroll_enabled and CC.enabled,
+    )
 
     custom_acc_bridge_active = settings.custom_acc_speed_enabled and not autopark
     if custom_acc_bridge_active and CS.das_status2_updated and CS.das_status2_raw is not None:
