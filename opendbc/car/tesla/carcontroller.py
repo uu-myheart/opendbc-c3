@@ -59,6 +59,7 @@ class CarController(CarControllerBase):
   KICK_ASS_MAX_STEER_DEG = 10.0  # Kick Ass 方向盘转角硬限，超过正负该值不触发
   KEEP_CLOSE_DREL_M = 15.0  # Keep Close / Keep Close Stop 进入：前车距离必须小于该值 (m)
   KEEP_CLOSE_TRACK_MIN_NS = 3_000_000_000  # 同一雷达目标持续 3 秒才允许进入
+  KEEP_CLOSE_REACTIVATE_NS = 3_000_000_000  # Start / Stop 各自退出后 3 秒内不再进入
   KEEP_CLOSE_MAX_STEER_DEG = 20.0  # Keep Close / Keep Close Stop 进入：方向盘转角绝对值不能超过该值
   KEEP_CLOSE_EXIT_SPEED_KPH = 10.0  # Keep Close 退出：>=该值交还 Tesla (km/h)
   KEEP_CLOSE_STOP_SPEED_KPH = 12.0  # Keep Close Stop 进入：<=该值；退出：>该值 (km/h)
@@ -101,6 +102,8 @@ class CarController(CarControllerBase):
     self._follow_unlimit_active = False
     self._keep_close_active = False  # Keep Close Start：开=Comma 写 209；关=转发 Tesla。进入后保持，直到退出条件
     self._keep_close_stop_active = False  # Keep Close Stop：跟停时 Comma 写 209，与 Start 互斥
+    self._keep_close_start_last_deactivated_ns = None
+    self._keep_close_stop_last_deactivated_ns = None
     self._keep_close_track_id = -1
     self._keep_close_track_first_seen_ns = 0
     self._early_brake_streak = 0  # Early Brake 连续生效次数：断一次归零。用来把加速度从 50% 往 Comma 偏
@@ -360,6 +363,10 @@ class CarController(CarControllerBase):
       self._keep_close_track_id = radar_track_id
       self._keep_close_track_first_seen_ns = now_nanos
     keep_close_track_ready = radar_track_id >= 0 and now_nanos - self._keep_close_track_first_seen_ns >= self.KEEP_CLOSE_TRACK_MIN_NS
+    keep_close_start_reactivate_ready = (self._keep_close_start_last_deactivated_ns is None or
+                                         now_nanos - self._keep_close_start_last_deactivated_ns >= self.KEEP_CLOSE_REACTIVATE_NS)
+    keep_close_stop_reactivate_ready = (self._keep_close_stop_last_deactivated_ns is None or
+                                        now_nanos - self._keep_close_stop_last_deactivated_ns >= self.KEEP_CLOSE_REACTIVATE_NS)
 
     if self._service_mode_frames_remaining > 0:
       can_sends.append((0x339, bytes.fromhex("0000000000800000"), CANBUS.vehicle))
@@ -445,8 +452,9 @@ class CarController(CarControllerBase):
         if (not settings.keep_close or not has_lead or current_speed >= self.KEEP_CLOSE_EXIT_SPEED_KPH or
             stock_accel >= CS.comma2B9Accel):
           self._keep_close_active = False
+          self._keep_close_start_last_deactivated_ns = now_nanos
       # 禁用:keep close start,经常在前面没车但是有横向往来人车物体事突然窜出去
-      elif (False and settings.keep_close and has_lead and keep_close_track_ready and
+      elif (False and settings.keep_close and has_lead and keep_close_track_ready and keep_close_start_reactivate_ready and
             float(getattr(lead, "dRel", 1e3)) < self.KEEP_CLOSE_DREL_M and
             abs(CS.out.steeringAngleDeg) <= self.KEEP_CLOSE_MAX_STEER_DEG and
             float(getattr(lead, "vLead", 0.0)) > 0.0 and
@@ -462,7 +470,8 @@ class CarController(CarControllerBase):
         if (not settings.keep_close or not has_lead or current_speed <= self.KEEP_CLOSE_STOP_EXIT_LOW_KPH or
             current_speed > self.KEEP_CLOSE_STOP_SPEED_KPH or stock_accel > CS.comma2B9Accel):
           self._keep_close_stop_active = False
-      elif (settings.keep_close and not keep_close_active and has_lead and keep_close_track_ready and
+          self._keep_close_stop_last_deactivated_ns = now_nanos
+      elif (settings.keep_close and not keep_close_active and has_lead and keep_close_track_ready and keep_close_stop_reactivate_ready and
             float(getattr(lead, "dRel", 1e3)) < self.KEEP_CLOSE_DREL_M and
             abs(CS.out.steeringAngleDeg) <= self.KEEP_CLOSE_MAX_STEER_DEG and
             float(getattr(lead, "vLead", 0.0)) <= 0.0 and
@@ -508,6 +517,12 @@ class CarController(CarControllerBase):
         can_sends.append(self.tesla_can.create_longitudinal_209_bridge(das_long_to_send, None, self.jerk_limits))
         self.das_long_control_counter_last = long_counter
     else:
+      if self._keep_close_active:
+        self._keep_close_active = False
+        self._keep_close_start_last_deactivated_ns = now_nanos
+      if self._keep_close_stop_active:
+        self._keep_close_stop_active = False
+        self._keep_close_stop_last_deactivated_ns = now_nanos
       self.das_long_control_counter_last = None
       self._early_brake_streak = 0
     CS.kickAssActive = kick_ass_active
