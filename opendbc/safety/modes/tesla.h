@@ -48,6 +48,18 @@ static bool tesla_fsd_bridge_lat = false;
 static bool custom_acc_speed_enabled = false;
 static uint8_t tesla_nag_ap_state = 0xFFU;
 static uint8_t tesla_nag_hands_on_require = 0xFFU;
+static uint16_t tesla_nag_level2_base_raw = 0U;
+static uint32_t tesla_nag_rng_state = 0U;
+
+static uint32_t tesla_nag_random(uint32_t range) {
+  if (tesla_nag_rng_state == 0U) {
+    tesla_nag_rng_state = microsecond_timer_get() | 1U;
+  }
+  tesla_nag_rng_state ^= tesla_nag_rng_state << 13;
+  tesla_nag_rng_state ^= tesla_nag_rng_state >> 17;
+  tesla_nag_rng_state ^= tesla_nag_rng_state << 5;
+  return tesla_nag_rng_state % range;
+}
 
 void tesla_set_nag_killer_enabled(bool enabled) {
   tesla_nag_killer_enabled = enabled;
@@ -146,7 +158,11 @@ static bool tesla_nag_inject_hook(const CANPacket_t *msg, CANPacket_t *echo, uin
   // Legacy and Model 3/Y DBCs use 0x399 and 0x39B respectively.
   if ((msg->bus == 2U) && ((msg->addr == 0x399U) || (msg->addr == 0x39BU)) && (len == 8)) {
     tesla_nag_ap_state = msg->data[0] & 0x0FU;
-    tesla_nag_hands_on_require = (msg->data[5] >> 2) & 0x0FU;
+    const uint8_t hands_on_require = (msg->data[5] >> 2) & 0x0FU;
+    if ((hands_on_require == 2U) && (tesla_nag_hands_on_require != 2U)) {
+      tesla_nag_level2_base_raw = 2151U + tesla_nag_random(23U);  // 1.01-1.23 Nm
+    }
+    tesla_nag_hands_on_require = hands_on_require;
     return false;
   }
 
@@ -162,9 +178,9 @@ static bool tesla_nag_inject_hook(const CANPacket_t *msg, CANPacket_t *echo, uin
 
   uint16_t torque_raw;
   if (tesla_nag_hands_on_require == 2U) {
-    torque_raw = 2170U;  // 1.20 Nm: (1.20 + 20.5) / 0.01
+    torque_raw = (uint16_t)((int32_t)tesla_nag_level2_base_raw + (int32_t)tesla_nag_random(5U) - 2);  // Base +/- 0.02 Nm
   } else if ((tesla_nag_hands_on_require == 3U) || (tesla_nag_hands_on_require == 4U)) {
-    torque_raw = 2280U;  // 2.30 Nm: (2.30 + 20.5) / 0.01
+    torque_raw = 2276U + tesla_nag_random(5U);  // 2.26-2.30 Nm
   } else {
     return false;
   }
