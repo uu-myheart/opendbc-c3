@@ -475,7 +475,7 @@ class CarController(CarControllerBase):
             float(getattr(lead, "dRel", 1e3)) < self.KEEP_CLOSE_DREL_M and
             abs(CS.out.steeringAngleDeg) <= self.KEEP_CLOSE_MAX_STEER_DEG and
             float(getattr(lead, "vLead", 0.0)) <= 0.0 and
-            0.0 < current_speed <= self.KEEP_CLOSE_STOP_SPEED_KPH and
+            2.0 < current_speed <= self.KEEP_CLOSE_STOP_SPEED_KPH and
             stock_accel < CS.comma2B9Accel):
         # 进入：开关开、Start 未激活、leadOne 在 15m 内、|方向盘|<=20、前车速度<=0、0<车速<=12、Tesla 加速度 < Comma
         self._keep_close_stop_active = True
