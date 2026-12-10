@@ -119,9 +119,13 @@ class CoopSteeringCarController:
 
     angle_override_delta = float(np.clip(target_error, -down_step, up_step))
 
-    # subtract same-direction angle delta already applied upstream
+    # Match dev cooperative steering: avoid double-counting planner motion in the
+    # same direction, and counter opposing planner motion by driver effort.
     if angle_override_delta * apply_angle_delta > 0:
       angle_override_delta = angle_override_delta - apply_bounds(apply_angle_delta, abs(angle_override_delta))
+    elif angle_override_delta * apply_angle_delta < 0:
+      driver_effort = abs(hold_torque_delta) / STEER_OVERRIDE_TORQUE_RANGE
+      angle_override_delta -= driver_effort * apply_angle_delta
 
     self.angle_override += angle_override_delta
     return self.angle_override
